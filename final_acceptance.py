@@ -32,13 +32,11 @@ PY = sys.executable
 
 PASS, FAIL = [], []
 
-
 def check(name: str, ok: bool, detail: str = "") -> bool:
     (PASS if ok else FAIL).append(name)
     mark = "PASS" if ok else "FAIL"
     print(f"  [{mark}] {name}" + (f" -- {detail}" if detail else ""))
     return ok
-
 
 def run(mod_path: Path, args: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(
@@ -47,10 +45,8 @@ def run(mod_path: Path, args: list[str]) -> subprocess.CompletedProcess:
         cwd=str(PROJ),
     )
 
-
 def section(t: str) -> None:
     print(f"\n{'=' * 72}\n{t}\n{'=' * 72}")
-
 
 # A. 解析器
 section("A. 解析器（parser/wv_parser.py）")
@@ -148,7 +144,6 @@ if S:
     check("后端模块可导入", True)
     t0 = time.time()
     try:
-        # 直接调用 load_store 并计时（生产模式）—— 注意必须传 Path
         S.load_store(fresh_store)
         load_t = time.time() - t0
         check("store 模式加载 < 1s", load_t < 1.0, f"{load_t*1000:.0f} ms")
@@ -285,7 +280,6 @@ try:
     check("媒体路径穿越被拦截", r.status_code in (403, 404), f"HTTP {r.status_code}")
 except Exception as e:
     check("GET /media/... 返回正确图片", False, f"{type(e).__name__}: {e}"[:80])
-
 
 # F. 数据一致性自审
 # ---------------------------------------------------------------------------section("F. 数据一致性自审")
