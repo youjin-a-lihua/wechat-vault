@@ -1,0 +1,55 @@
+#!/bin/bash
+# Openbox desktop autostart for optional WeChat sidecar container
+set -u
+
+export LIBGL_ALWAYS_SOFTWARE=1
+export DISPLAY="${DISPLAY:-:1}"
+
+WECHAT_BIN="/data/wechat/opt/wechat/wechat"
+
+if command -v xsettingsd >/dev/null 2>&1; then
+    XSETTINGS_CONF="/config/.xsettingsd"
+    mkdir -p "$(dirname "${XSETTINGS_CONF}")" 2>/dev/null || true
+    cat > "${XSETTINGS_CONF}" <<EOF
+Xft/Antialias 1
+Xft/Hinting 1
+Xft/HintStyle "hintslight"
+Xft/RGBA "rgb"
+Xft/DPI 98304
+Gtk/FontName "Noto Sans CJK SC 10"
+EOF
+    xsettingsd --config="${XSETTINGS_CONF}" 2>/dev/null &
+fi
+
+# Window restore watchdog (openbox has no taskbar)
+(
+    while sleep 2; do
+        all=$(xdotool search --name '.+' 2>/dev/null) || continue
+        vis=$(xdotool search --onlyvisible --name '.+' 2>/dev/null)
+        for w in ${all}; do
+            printf '%s\n' "${vis}" | grep -qx "${w}" || xdotool windowactivate "${w}" 2>/dev/null || true
+        done
+    done
+) &
+
+# Cleanup crashpad dumps
+if [ -d /config/.xwechat/crashinfo ]; then
+    find /config/.xwechat/crashinfo -type f -mtime +1 -delete 2>/dev/null || true
+fi
+
+if [ ! -x "${WECHAT_BIN}" ] && [ -x /woc/wechat-runtime.sh ]; then
+    /woc/wechat-runtime.sh install || true
+fi
+
+while [ ! -x "${WECHAT_BIN}" ]; do
+    sleep 3
+done
+
+while true; do
+    if [ ! -x "${WECHAT_BIN}" ]; then
+        sleep 2
+        continue
+    fi
+    "${WECHAT_BIN}" --no-sandbox
+    sleep 2
+done

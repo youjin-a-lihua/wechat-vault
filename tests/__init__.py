@@ -1,1 +1,1 @@
-# 测试包。让 unittest discover / pytest 能自动发现 tests/unit 下的用例。
+"""WeChat Vault v2.0 test suite."""

@@ -1,0 +1,6 @@
+#!/usr/bin/with-contenv bash
+mkdir -p /data/logs /data/wx_backup 2>/dev/null || true
+export PYTHONPATH=/opt/wv-sidecar
+export WV_WECHAT_FILES="${WV_WECHAT_FILES:-/config/xwechat_files}"
+exec >> /data/logs/key-daemon.log 2>&1
+exec python3 -m wechat_vault.cli key-daemon --data-dir /data --interval 10

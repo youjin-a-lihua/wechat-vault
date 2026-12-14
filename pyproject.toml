@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wechat-vault"
+version = "2.0.0"
+description = "Open-source, Docker-deployable WeChat chat history archive and viewer"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+    "pydantic>=2.9",
+    "pycryptodome>=3.20",
+    "zstandard>=0.23",
+    "python-multipart>=0.0.12",
+]
+
+[project.optional-dependencies]
+voice = ["pilk>=0.2.4"]
+dev = ["pytest>=8.0", "httpx>=0.27", "playwright>=1.45"]
+
+[project.scripts]
+wv = "wechat_vault.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+wechat_vault = ["web/*", "web/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
