@@ -1,0 +1,37 @@
+# Optional WeChat Desktop Sidecar Container (KasmVNC + Official Linux WeChat)
+# Activate via: docker compose --profile wechat up -d
+FROM lscr.io/linuxserver/baseimage-kasmvnc:debianbookworm
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=zh_CN.UTF-8 \
+    LC_ALL=zh_CN.UTF-8 \
+    LIBGL_ALWAYS_SOFTWARE=1
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        curl ca-certificates locales dpkg xz-utils \
+        python3 python3-pycryptodome \
+        fonts-wqy-zenhei fonts-wqy-microhei fonts-noto-cjk fonts-noto-color-emoji \
+        xdotool xclip xsettingsd \
+        libnss3 libgbm1 libasound2 libxss1 \
+        libatomic1 libxdamage1 libxkbcommon-x11-0 \
+        libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xkb1 libxcb-cursor0 \
+        libgtk-3-0 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libcups2 \
+        libxcomposite1 libxrandr2 libxfixes3 libxtst6 libxshmfence1 libdrm2; \
+    sed -i 's/# zh_CN.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/' /etc/locale.gen; \
+    locale-gen; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/*
+
+COPY src/wechat_vault /opt/wv-sidecar/wechat_vault
+COPY deploy/wechat-runtime.sh /woc/wechat-runtime.sh
+COPY deploy/wechat-autostart /defaults/autostart
+COPY deploy/s6-keydaemon-run /etc/s6-overlay/s6-rc.d/svc-wv-keydaemon/run
+RUN printf 'longrun\n' > /etc/s6-overlay/s6-rc.d/svc-wv-keydaemon/type \
+ && mkdir -p /etc/s6-overlay/s6-rc.d/svc-wv-keydaemon/dependencies.d \
+ && touch /etc/s6-overlay/s6-rc.d/svc-wv-keydaemon/dependencies.d/init-config-end \
+ && touch /etc/s6-overlay/s6-rc.d/user/contents.d/svc-wv-keydaemon \
+ && chmod 755 /woc/wechat-runtime.sh /defaults/autostart /etc/s6-overlay/s6-rc.d/svc-wv-keydaemon/run
+
+EXPOSE 13000 13001

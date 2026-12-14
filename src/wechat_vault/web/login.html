@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" id="metaThemeColor" content="#FAF9F7">
+<title>登录 · 微信方舟</title>
+<script>
+(() => {
+  try {
+    const t = localStorage.getItem('wv_theme');
+    const dark = t === 'dark' || (!t && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    const meta = document.getElementById('metaThemeColor');
+    if (meta) meta.setAttribute('content', dark ? '#121211' : '#FAF9F7');
+  } catch {}
+})();
+</script>
+<link rel="stylesheet" href="/css/login.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>微信方舟</h1>
+    <p class="sub" id="sub">正在检查状态…</p>
+
+    <form id="setupForm" autocomplete="off" hidden>
+      <div class="field">
+        <input id="pw1" type="password" placeholder="设置访问密码（至少 8 位）" autocomplete="new-password">
+      </div>
+      <div class="field">
+        <input id="pw2" type="password" placeholder="再次输入确认" autocomplete="new-password">
+      </div>
+      <button type="submit" id="setupBtn">创建并进入</button>
+      <button type="button" id="skipBtn" class="ghost">暂不设置，直接进入</button>
+      <div id="setupMsg" class="msg"></div>
+    </form>
+
+    <form id="loginForm" autocomplete="off" hidden>
+      <div class="field">
+        <input id="pw" type="password" placeholder="请输入访问密码" autocomplete="current-password" autofocus>
+        <svg class="eye" id="eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" title="显示或隐藏密码">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/>
+          <circle cx="12" cy="12" r="3"/>
+        </svg>
+      </div>
+      <button type="submit" id="btn">进入</button>
+      <div id="msg" class="msg"></div>
+    </form>
+
+    <div class="tip">私人聊天阅览室 · 局域网直连</div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const setupForm = $('#setupForm'), loginForm = $('#loginForm'), sub = $('#sub');
+
+  async function init() {
+    try {
+      const r = await fetch('/api/auth');
+      const d = await r.json().catch(() => ({}));
+      const setup = !!d.setup;
+      sub.textContent = setup ? '首次使用，设置阅览室密码' : '输入密码以解锁归档记录';
+      setupForm.hidden = !setup;
+      loginForm.hidden = setup;
+      if (setup) $('#pw1').focus();
+    } catch {
+      sub.textContent = '无法连接服务';
+    }
+  }
+
+  setupForm.onsubmit = async e => {
+    e.preventDefault();
+    const p1 = $('#pw1').value, p2 = $('#pw2').value, msg = $('#setupMsg');
+    msg.textContent = '';
+    if (p1.length < 8) { msg.textContent = '密码至少 8 位'; return; }
+    if (p1 !== p2) { msg.textContent = '两次输入不一致'; return; }
+    const btn = $('#setupBtn');
+    btn.disabled = true; btn.textContent = '创建中…';
+    try {
+      const r = await fetch('/api/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: p1 }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d.ok) { location.href = '/'; return; }
+      msg.textContent = d.detail || '设置失败';
+    } catch (err) {
+      msg.textContent = '网络错误：' + err.message;
+    }
+    btn.disabled = false; btn.textContent = '创建并进入';
+  };
+
+  $('#skipBtn').onclick = async () => {
+    const btn = $('#skipBtn');
+    btn.disabled = true; btn.textContent = '处理中…';
+    try {
+      await fetch('/api/setup/skip', { method: 'POST' });
+      location.href = '/';
+    } catch {
+      btn.disabled = false; btn.textContent = '暂不设置，直接进入';
+    }
+  };
+
+  const f = $('#loginForm'), pw = $('#pw'), btn = $('#btn'), msg = $('#msg');
+  $('#eye').onclick = () => {
+    pw.type = pw.type === 'password' ? 'text' : 'password';
+    pw.focus();
+  };
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const p = pw.value;
+    if (!p) { msg.textContent = '请输入密码'; return; }
+    btn.disabled = true; btn.textContent = '校验中…';
+    msg.textContent = '';
+    try {
+      const r = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: p }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d.ok) { location.href = '/'; return; }
+      msg.textContent = d.detail || '登录失败';
+      if (typeof d.left === 'number' && d.left > 0) msg.textContent += `（还剩 ${d.left} 次机会）`;
+      pw.value = ''; pw.focus();
+    } catch (err) {
+      msg.textContent = '网络错误：' + err.message;
+    }
+    btn.disabled = false; btn.textContent = '进入';
+  };
+
+  init();
+})();
+</script>
+</body>
+</html>

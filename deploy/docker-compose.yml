@@ -1,70 +1,93 @@
+# WeChat Vault v2.0 - Dual-Container Deployment
+#
+# Default (lightweight Core only, ~50MB RAM idle):
+#   docker compose up -d
+#
+# With optional Linux WeChat Desktop sidecar (KasmVNC on :13000):
+#   docker compose --profile wechat up -d
+name: ${WV_PROJECT_NAME:-wechat-vault}
+
 services:
-  wechat-vault:
+  vault:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
       args:
-        APP_UID: 1000
-        APP_GID: 1001
-    image: wechat-vault:latest
-    container_name: wechat-vault
+        APP_UID: ${PUID:-1000}
+        APP_GID: ${PGID:-1001}
+    image: wechat-vault:v2
+    container_name: ${WV_CONTAINER_NAME:-wechat-vault}
     restart: unless-stopped
-    # 与宿主 AKI(1000:1001) 一致，SMB/文件管理器读写不会出现权限问题
-    user: "1000:1001"
-    # ── 端口绑定（项目红线：绝不开公网）──
-    #   默认只绑 NAS 的局域网 IP，不绑 0.0.0.0，也不做端口转发即可。
-    #   若只想本机用，改成 "127.0.0.1:8790:8790"。
-    #   ⚠ 不要写成 "8790:8790"——那会绑到所有网卡（含 IPv6 公网地址）。
+    network_mode: bridge
+    user: "${PUID:-1000}:${PGID:-1001}"
     ports:
-      - "${WV_BIND_IP:?请先在 deploy/.env 设置 WV_BIND_IP}:8790:8790"
-    # 容器日志封顶：不封顶迟早把宿主盘写满
+      - "${WV_BIND_IP:?Please set WV_BIND_IP in deploy/.env}:${WV_PORT:-8790}:8790"
     logging:
       driver: json-file
       options:
         max-size: "20m"
         max-file: "3"
-    volumes:
-      # 热数据（vol3 SSD）：整目录挂载
-      #   /data 之下即为设计文档规定的结构：
-      #     inbox/       投放口（<微信号>/ 子目录 = 一个账号；raw/ = 存档轨投放口）
-      #     media/       解码后的图片/视频
-      #     raw-snapshots/  存档轨原始包（.bak / xwechat_files 全量），按日期分代
-      #     vault.db     归档主库
-      #     MANIFEST.json 完整性指纹清单
-      - ${WV_DATA_DIR:?请先在 deploy/.env 设置 WV_DATA_DIR（热数据目录）}:/data
-      # 冷备（HC620 外接 HDD）：vol3 是它的理论缓存 → 整目录同构镜像
-      - ${WV_COLD_DIR:-/data-cold-host}:/data-cold
     environment:
       - TZ=Asia/Shanghai
-      # ── 热侧路径（全部落在 /data 之下）──
-      - WV_ROOT=/data
-      - WV_INBOX=/data/inbox
-      - WV_RAW_INBOX=/data/inbox/raw
-      - WV_STORE=/data
-      - WV_MEDIA=/data/media
-      - WV_RAW_SNAPSHOTS=/data/raw-snapshots
-      - WV_LOGS=/data/logs
-      # ── 冷侧路径（整目录镜像目标）──
-      - WV_COLD=/data-cold
-      - WV_SCAN_HOUR=3
-      - WV_SYNC_COLD=1
-      # 存档轨：是否把 inbox/raw 的 .bak 归入 raw-snapshots
-      - WV_ARCHIVE_RAW=1
-      # ── 访问控制（安全，默认关闭；留空则无需密码）──
-      #   生成哈希： python viewer/wv_auth.py '你的密码'
-      #   生成密钥： python viewer/wv_auth.py --secret
+      - WV_DATA_DIR=/data
+      - WV_PORT=8790
+      - WV_TZ_OFFSET=${WV_TZ_OFFSET:-8}
+      - WV_ALLOW_CIDRS=${WV_ALLOW_CIDRS:-127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
       - WV_PASSWORD_HASH=${WV_PASSWORD_HASH:-}
       - WV_SECRET=${WV_SECRET:-}
-      #   只允许这些网段访问（逗号分隔；留空 = 不限制网段，仅靠密码）
-      #   例：WV_ALLOW_CIDRS=192.168.1.0/24,10.0.0.0/8
-      - WV_ALLOW_CIDRS=${WV_ALLOW_CIDRS:-127.0.0.1/32}
+      - WV_TRUST_PROXY=${WV_TRUST_PROXY:-0}
+      - WV_COOKIE_SECURE=${WV_COOKIE_SECURE:-0}
+      - WV_TOKEN_TTL_DAYS=${WV_TOKEN_TTL_DAYS:-7}
+      - WV_AUTOSYNC=${WV_AUTOSYNC:-1}
+      - WV_AUTOSYNC_POLL=${WV_AUTOSYNC_POLL:-30}
+      - WV_AUTOSYNC_STABLE=${WV_AUTOSYNC_STABLE:-15}
+      - WV_BACKUP_HOUR=${WV_BACKUP_HOUR:-3}
+      - WV_SYNC_COLD=${WV_SYNC_COLD:-1}
+      - WV_ARCHIVE_RAW=${WV_ARCHIVE_RAW:-1}
+      - WV_COLD_DIR=${WV_COLD_DIR:+/data-cold}
+      - WV_WECHAT_FILES=/config/xwechat_files
+      - WV_KASMVNC_PORT=${WV_KASMVNC_PORT:-13000}
+      - WV_LOG_LEVEL=${WV_LOG_LEVEL:-INFO}
+    volumes:
+      - ${WV_DATA_DIR:?Please set WV_DATA_DIR in deploy/.env}:/data
+      - ${WV_COLD_DIR:-${WV_DATA_DIR}/.cold-unused}:/data-cold
+      - ${WV_CONFIG_DIR:-${WV_DATA_DIR}/wechat-home}:/config
     healthcheck:
-      # ⚠ 必须打 /healthz，不能打 /api/status。
-      #   开启访问密码后 /api/status 未登录会返回 401，urlopen 抛 HTTPError，
-      #   容器将永远处于 unhealthy。
-      test: ["CMD", "python", "-c",
-             "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8790/healthz',timeout=3).status==200 else 1)"]
-      interval: 60s
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8790/healthz"]
+      interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 10s
+      start_period: 15s
+
+  wechat:
+    profiles: ["wechat"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.wechat
+    image: wechat-vault-desktop:v2
+    container_name: ${WV_DESKTOP_CONTAINER_NAME:-wechat-vault-desktop}
+    restart: unless-stopped
+    network_mode: host
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1001}
+      - TZ=Asia/Shanghai
+      - CUSTOM_PORT=${WV_KASMVNC_PORT:-13000}
+      - CUSTOM_HTTPS_PORT=${WV_KASMVNC_HTTPS_PORT:-13001}
+      - CUSTOM_USER=${WV_DESKTOP_USER:-vault}
+      # KasmVNC Basic Auth password; leave WV_PASSWORD empty for passwordless LAN access
+      - PASSWORD=${WV_PASSWORD:-}
+      - DISABLE_IPV6=1
+    volumes:
+      - ${WV_DATA_DIR:?Please set WV_DATA_DIR in deploy/.env}:/data
+      - ${WV_CONFIG_DIR:-${WV_DATA_DIR}/wechat-home}:/config
+    cap_add:
+      - SYS_PTRACE
+    shm_size: "1gb"
+    security_opt:
+      - seccomp=unconfined

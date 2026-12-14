@@ -1,0 +1,40 @@
+export const MAX_DOM_MSGS = 320;
+
+export const state = {
+  accounts: [],
+  accountId: null,
+  avatarKeys: new Set(),
+  convs: [],
+  curConv: null,
+  currentConvId: null,
+  sort: 'recent',
+  groupFilter: '',     // '' | 'group' | 'dm'
+  filter: '',
+  activeNav: 'chat',   // 'chat' | 'gallery'
+  galleryKind: 'image',
+  chatTypeFilter: '',  // '' | 'image' | 'video' | 'file' | 'link' | 'quote'
+  descStart: 0,
+  descEnd: 0,
+  pageSize: 80,
+  hasOlder: false,
+  hasNewer: false,
+  loadingWindow: false,
+  msgTotal: 0,
+  findMatches: [],
+  findIdx: -1,
+  findScope: 'all',
+  findTypes: '',
+  findFrom: '',
+  findTo: '',
+  searchOffset: 0,
+  searchTotal: 0,
+  searchItems: [],
+  calCache: new Map(),
+  calDays: {},
+  calFirst: '',
+  calLast: '',
+  calYM: '',
+  calView: 'month',
+  activeJob: null,
+  desktopUrl: '/wechat-desktop',
+};
