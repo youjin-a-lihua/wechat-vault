@@ -1077,69 +1077,78 @@ def sync_all_media(
         return {"accounts": []}
 
     out: list[dict[str, Any]] = []
+    errors: list[str] = []
     for acct in accounts:
         wxid = acct["wxid"]
-        plain_dir = resolve_plain_dir(settings, acct["dir"])
-        if not plain_dir.is_dir():
-            continue
-        with store.write_conn() as conn:
-            account_id = store.adopt_or_ensure_account(conn, wxid, {acct["name"]}, alias=wxid)
+        try:
+            plain_dir = resolve_plain_dir(settings, acct["dir"])
+            if not plain_dir.is_dir():
+                continue
+            with store.write_conn() as conn:
+                account_id = store.adopt_or_ensure_account(conn, wxid, {acct["name"]}, alias=wxid)
 
-        meta = scan_plain_media_meta(plain_dir)
-        if progress_cb:
-            progress_cb(60, f"{wxid}: 解码图片与原图")
-        imgs = sync_images_and_wxam(
-            acct["dir"],
-            store,
-            account_id,
-            wxid,
-            settings.media_dir,
-            meta,
-            tz_offset=settings.tz_offset,
-            ffmpeg_bin=settings.ffmpeg_bin,
-            ffmpeg_timeout=settings.ffmpeg_timeout,
-            force=force,
-        )
-        if progress_cb:
-            progress_cb(70, f"{wxid}: 关联视频与封面")
-        vids = sync_videos(
-            acct["dir"],
-            store,
-            account_id,
-            settings.media_dir,
-            meta,
-            tz_offset=settings.tz_offset,
-            force=force,
-        )
-        if progress_cb:
-            progress_cb(76, f"{wxid}: 解码语音 (SILK)")
-        vois = sync_voices(
-            plain_dir, store, account_id, settings.media_dir, force=force
-        )
-        if progress_cb:
-            progress_cb(80, f"{wxid}: 索引本地文件")
-        fils = sync_files(
-            acct["dir"], store, account_id, settings.media_dir, force=force
-        )
-        if progress_cb:
-            progress_cb(84, f"{wxid}: 同步表情包")
-        emos = sync_emojis(
-            store, account_id, settings.media_dir, meta, force=force
-        )
-        if progress_cb:
-            progress_cb(90, f"{wxid}: 同步头像库")
-        avs = sync_avatars(plain_dir, store, settings.media_dir)
-        out.append(
-            {
-                "wxid": wxid,
-                "images": imgs,
-                "videos": vids,
-                "voices": vois,
-                "files": fils,
-                "emojis": emos,
-                "avatars": avs,
-            }
-        )
+            meta = scan_plain_media_meta(plain_dir)
+            if progress_cb:
+                progress_cb(60, f"{wxid}: 解码图片与原图")
+            imgs = sync_images_and_wxam(
+                acct["dir"],
+                store,
+                account_id,
+                wxid,
+                settings.media_dir,
+                meta,
+                tz_offset=settings.tz_offset,
+                ffmpeg_bin=settings.ffmpeg_bin,
+                ffmpeg_timeout=settings.ffmpeg_timeout,
+                force=force,
+            )
+            if progress_cb:
+                progress_cb(70, f"{wxid}: 关联视频与封面")
+            vids = sync_videos(
+                acct["dir"],
+                store,
+                account_id,
+                settings.media_dir,
+                meta,
+                tz_offset=settings.tz_offset,
+                force=force,
+            )
+            if progress_cb:
+                progress_cb(76, f"{wxid}: 解码语音 (SILK)")
+            vois = sync_voices(
+                plain_dir, store, account_id, settings.media_dir, force=force
+            )
+            if progress_cb:
+                progress_cb(80, f"{wxid}: 索引本地文件")
+            fils = sync_files(
+                acct["dir"], store, account_id, settings.media_dir, force=force
+            )
+            if progress_cb:
+                progress_cb(84, f"{wxid}: 同步表情包")
+            emos = sync_emojis(
+                store, account_id, settings.media_dir, meta, force=force
+            )
+            if progress_cb:
+                progress_cb(90, f"{wxid}: 同步头像库")
+            avs = sync_avatars(plain_dir, store, settings.media_dir)
+            out.append(
+                {
+                    "wxid": wxid,
+                    "images": imgs,
+                    "videos": vids,
+                    "voices": vois,
+                    "files": fils,
+                    "emojis": emos,
+                    "avatars": avs,
+                }
+            )
+        except Exception as exc:
+            log.exception("sync_all_media error for %s", wxid)
+            errors.append(f"{wxid}: {exc}")
+            out.append({"wxid": wxid, "error": str(exc)})
 
     store.invalidate_caches()
-    return {"accounts": out}
+    summary: dict[str, Any] = {"accounts": out}
+    if errors:
+        summary["error"] = "; ".join(errors)
+    return summary

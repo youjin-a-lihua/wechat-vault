@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 SCHEMA_VERSION = 2
+FTS_REVISION = 2
 
 FTS_TYPES = (
     "text",

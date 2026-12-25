@@ -137,8 +137,9 @@ WV_COLD_DIR=
 ### 第 4 步：首次访问与安全初始化
 
 浏览器访问 `http://192.0.2.10:8790`：
-1. 首次进入会跳转 `/login` 初始化向导，建议设置至少 8 位的阅览室访问密码（若确定仅在纯信任内网个人使用，也可点击「暂不设置，直接进入」）。
+1. 首次进入会跳转 `/login` 初始化向导，请设置至少 8 位的阅览室访问密码（默认仅本机回环地址 `127.0.0.1`/`::1` 会显示「暂不设置，直接进入」按钮；局域网用户如需免密跳过，需显式设置 `WV_ALLOW_SKIP_SETUP=1`）。
 2. 初始化配置写入 `WV_DATA_DIR/auth.json` 持久化保存，后续重建容器无需重新设置。
+3. 如只想先快速验证核心归档流程，可将仓库自带的无隐私样例 [examples/sample_chat.json](./examples/sample_chat.json) 放入 `WV_DATA_DIR/inbox/`，再在 **「同步」→「仅导入导出文件」** 中触发导入。
 
 ---
 
@@ -220,7 +221,7 @@ wv keymate verify .\local_keys\all_keys.json --db-dir "C:\Users\<user>\Documents
    ```bash
    docker exec wechat-vault /opt/wv-venv/bin/wv migrate-v1 --v1-db /data/vault.db --data-dir /data
    ```
-   *(也可在 Web **「同步」** 界面配置好路径后发起，接口安全限制仅允许迁移 `WV_DATA_DIR` 目录内的 `.db` 文件)*
+   *(当前版本通过上述 CLI 命令或受限接口 `POST /api/jobs/migrate-v1` 执行迁移，网页端暂不内置 v1 迁移表单；接口安全限制仅允许迁移 `WV_DATA_DIR` 目录内的 `.db` 文件)*
 3. **合并旧账号与新导入账号**：若发现同一群聊在 v1 旧数据（未绑定 `wxid`）与 v2 新扫入的 `wxid` 账号下拆成两个独立会话，执行：
    ```bash
    docker exec wechat-vault /opt/wv-venv/bin/wv merge-accounts --data-dir /data
@@ -244,14 +245,17 @@ wv keymate verify .\local_keys\all_keys.json --db-dir "C:\Users\<user>\Documents
 
 ### 1. 多格式流式导出
 点击会话工具栏的导出按钮（针对单个会话）或顶部导航 **「导出」**（针对全部账号/当前账号）：
-- **离线 ZIP 完整归档包（推荐）**：内置导航目录页 + 聊天静态 HTML + 独立媒体文件夹，解压后可在任意无网环境长期浏览器打开；
+- **离线 ZIP 完整归档包（推荐）**：内置导航目录页 + 聊天静态 HTML + 本地 `/media/` 媒体文件夹，解压后可在任意无网环境长期浏览器打开；**未在本地留存的媒体或外部 HTTP(S) 媒体链接不会写入离线包**，会替换为占位提示并在首页底部统计缺失数量。
 - **HTML 网页**（在新标签页渲染，方便使用浏览器 `打印 → 另存为 PDF`）与 **内嵌图片 base64 单文件 HTML**；
 - **CSV 表格**（自带 UTF-8 BOM 防 Excel/WPS 乱码，且对 `= + - @ \t \r` 前导符自动转义防止 CSV 公式注入）与 **纯文本 TXT**。
 
 ### 2. 每日一致性冷备
 在 `deploy/.env` 中设置 `WV_COLD_DIR=/your/hdd/backup/wechat-vault-cold`：
 - 容器每天在 `WV_BACKUP_HOUR`（默认凌晨 `3` 点）自动运行，或由用户在后台面板点击 **「备份加密库」** 手动触发；
+- 若未配置 `WV_COLD_DIR`，点击「备份加密库」会显示 **「已跳过 / 未启用冷备」**，不会生成快照；若部分文件复制失败，任务会标为 **「部分完成」** 且当天可重试。
 - 主库 `vault_v2.db` 严格通过 **SQLite Online Backup API** 创建事务一致性快照（自动清理残留 `-wal`/`-shm` 并校验禁止覆盖活动主库）；其余资产增量镜像并以 `.wv-cold-backup.json` 标记管理范围，**仅清理此前由方舟写入的旧副本，不会误删无关文件**；且冷备目录必须为空或已含方舟标记、不得与 `WV_DATA_DIR` 相同或存在父子嵌套关系。
+- **隔离恢复演练（区分离线 ZIP 阅读包与冷备恢复目录）**：将冷备目录完整复制到新的空目录作为 `WV_DATA_DIR`，用新端口启动另一个核心容器，确认原密码可登录、历史消息可搜索且本地媒体可正常打开，再视为完成一次有效备份验证。
+- **SQLite WAL 说明**：解密流程读取各加密库的**主 `.db` 文件**；若微信客户端有尚未 checkpoint 刷回主库的最新事务，需等待源端完成 checkpoint 后下一轮同步才会入库。
 
 ---
 
@@ -315,10 +319,12 @@ wv keymate verify .\local_keys\all_keys.json --db-dir "C:\Users\<user>\Documents
 - 若通过 Nginx / Caddy 反代提供公网 HTTPS 访问：务必在反代上启用全站认证/TLS，将 `WV_TRUST_PROXY=1`、`WV_COOKIE_SECURE=1` 开启，并确保反代正确追加客户端 IP 到 `X-Forwarded-For`（方舟默认取 `X-Forwarded-For` 最右一跳可信 IP）。
 
 ### 6. 如何升级方舟而不掉微信登录态？
-在 `deploy/` 目录执行：
+先在仓库根目录拉取目标版本代码，再在 `deploy/` 目录本地重建核心镜像并仅重建 `vault` 容器：
 
 ```bash
-docker compose pull vault || docker compose build vault
+git pull origin main
+cd deploy
+docker compose build vault
 docker compose up -d --no-deps vault
 ```
 

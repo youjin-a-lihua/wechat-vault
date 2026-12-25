@@ -20,9 +20,14 @@ export function updateJobProgressUI(job) {
   if (!box || !job) return;
   const raw = Number(job.progress || 0);
   const pct = Math.max(0, Math.min(100, Math.round(raw > 0 && raw <= 1 ? raw * 100 : raw)));
-  const statusLabel = job.status === 'running'
-    ? '执行中'
-    : (job.status === 'done' ? '已完成' : (job.status === 'failed' ? '失败' : job.status));
+  const statusMap = {
+    running: '执行中',
+    done: '已完成',
+    partial: '部分完成',
+    skipped: '已跳过',
+    failed: '失败',
+  };
+  const statusLabel = statusMap[job.status] || job.status;
   box.innerHTML = `
     <div class="job-progress">
       <div class="jp-head">
@@ -76,16 +81,32 @@ export async function openAdminDrawer() {
     `<div class="adm-raw-row"><span>${esc(g.day || '')} · ${g.n_files || 0} 个分库</span><span>${fmtBytes(g.bytes || 0)}</span></div>`
   ).join('');
 
-  const recentJobs = (jobsRes.items || []).slice(0, 5).map(j =>
-    `<div class="adm-job-row">
-      <span>${esc(j.kind)} · ${esc(j.status === 'done' ? '完成' : (j.status === 'running' ? '运行中' : (j.status === 'failed' ? '失败' : j.status)))}</span>
-      <span>${esc(j.message || '')}</span>
+  const jobStatusText = s => ({
+    done: '完成',
+    partial: '部分完成',
+    skipped: '已跳过',
+    running: '运行中',
+    failed: '失败',
+  }[s] || s);
+
+  const recentJobs = (jobsRes.items || []).slice(0, 6).map(j => {
+    let detail = j.message || '';
+    if (j.kind === 'import' && j.result && j.result.inbox) {
+      const ib = j.result.inbox;
+      detail = `发现 ${ib.scanned || 0} 文件 · 新增 ${ib.added || 0} 条 · 跳过 ${ib.skipped_files || 0}${ib.failed_files ? ` · 失败 ${ib.failed_files}` : ''}`;
+    } else if (j.kind === 'backup' && j.result && j.result.skipped) {
+      detail = '未启用冷备（请配置 WV_COLD_DIR）';
+    }
+    return `<div class="adm-job-row">
+      <span>${esc(j.kind)} · ${esc(jobStatusText(j.status))}</span>
+      <span>${esc(detail)}</span>
       <span class="adm-job-t">${j.started_at ? esc(fmtTime(j.started_at, false)) : ''}</span>
-    </div>`
-  ).join('');
+    </div>`;
+  }).join('');
 
   const runningJob = (jobsRes.items || []).find(j => j.status === 'running') || state.activeJob;
   const wxReady = Boolean(wxStat.installed || wxStat.phase === 'done');
+  const wxCanInstallLocal = Boolean(wxStat.can_install_local);
 
   body.innerHTML = `
     <div class="adm-sec">
@@ -107,8 +128,11 @@ export async function openAdminDrawer() {
         <div class="adm-btns">
           ${wxReady
             ? `<a class="btn-mini primary" href="${esc(safeUrl(state.desktopUrl) || '/wechat-desktop')}" target="_blank" rel="noopener">打开微信桌面</a>`
-            : `<button class="btn-mini primary" id="btnAdminWxStart">安装/启动微信</button>`}
+            : (wxCanInstallLocal
+                ? `<button class="btn-mini primary" id="btnAdminWxStart">安装/启动微信</button>`
+                : `<span class="adm-sub" style="margin:0">需启用 Compose <code>--profile wechat</code></span>`)}
           <button class="btn-mini primary" id="btnSyncNow">立即同步聊天记录</button>
+          <button class="btn-mini" id="btnImportNow">仅导入导出文件</button>
           <button class="btn-mini" id="btnBackupNow">备份加密库</button>
         </div>
       </div>
@@ -161,6 +185,17 @@ export async function openAdminDrawer() {
     }
   });
 
+  $('#btnImportNow', body).addEventListener('click', async () => {
+    try {
+      const res = await postJson('/api/jobs/import', {});
+      const job = res.job || { id: res.job_id, kind: 'import', status: 'running', progress: 5, message: '正在扫描 inbox 导出文件…' };
+      state.activeJob = job;
+      updateJobProgressUI(job);
+    } catch (e) {
+      updateJobProgressUI({ kind: 'import', status: 'failed', progress: 0, message: e.message });
+    }
+  });
+
   $('#btnBackupNow', body).addEventListener('click', async () => {
     try {
       const res = await postJson('/api/jobs/backup', {});
@@ -198,8 +233,21 @@ export async function openAdminDrawer() {
       }
       const res = await postJson('/api/keys/upload', bodyPayload);
       const count = res.derived_count || res.keys_count || 0;
-      msg.textContent = `校验通过，密钥已保存${count ? `（可用分库 ${count} 个）` : ''}`;
-      msg.className = 'adm-msg ok';
+      const judge = Array.isArray(res.judge) ? res.judge : [];
+      if (res.verified === true) {
+        const okSum = judge.reduce((s, j) => s + Number(j.ok || 0), 0);
+        const failSum = judge.reduce((s, j) => s + Number(j.failed || 0), 0);
+        if (failSum > 0) {
+          msg.textContent = `部分分库校验通过（成功 ${okSum} / 失败 ${failSum}），密钥已保存`;
+          msg.className = 'adm-msg';
+        } else {
+          msg.textContent = `校验通过，密钥已保存（可用分库 ${okSum || count} 个）`;
+          msg.className = 'adm-msg ok';
+        }
+      } else {
+        msg.textContent = `密钥已保存，待微信数据库到位后自动验证${count ? `（识别到 ${count} 项）` : ''}`;
+        msg.className = 'adm-msg';
+      }
       await refreshKeyBanner();
     } catch (e) {
       msg.textContent = `校验失败：${e.message}`;

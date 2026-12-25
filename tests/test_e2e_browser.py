@@ -190,7 +190,7 @@ def test_playwright_e2e_full_flow(tmp_path: Path) -> None:
             page.fill("#keyPasteInput", '{"passphrase": "' + ("0123456789abcdef" * 4) + '"}')
             page.click("#btnUploadKey")
             page.wait_for_function(
-                "() => document.querySelector('#keyUploadMsg')?.textContent?.includes('校验通过')",
+                "() => document.querySelector('#keyUploadMsg')?.textContent?.includes('已保存')",
                 timeout=5000,
             )
             page.click("#btnSyncNow")

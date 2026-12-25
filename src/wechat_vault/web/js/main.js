@@ -24,7 +24,7 @@ function applyTheme(t) {
   document.documentElement.dataset.theme = mode;
   localStorage.setItem('wv_theme', mode);
   const meta = $('#metaThemeColor');
-  if (meta) meta.setAttribute('content', mode === 'dark' ? '#121211' : '#FAF9F7');
+  if (meta) meta.setAttribute('content', mode === 'dark' ? '#110f0d' : '#f5f0e4');
   const b = $('#btnTheme');
   if (b) {
     b.innerHTML = `<svg class="ico ico-hd"><use href="#${mode === 'dark' ? 'i-sun' : 'i-moon'}"></use></svg>`;
@@ -41,7 +41,7 @@ function applyPalette(p) {
 }
 
 applyTheme(localStorage.getItem('wv_theme') || 'light');
-applyPalette(localStorage.getItem('wv_palette') || 'pine');
+applyPalette(localStorage.getItem('wv_palette') || 'sea');
 
 const btnTheme = $('#btnTheme');
 if (btnTheme) {
@@ -208,6 +208,9 @@ $('#statsClose').addEventListener('click', () => { $('#statsPanel').style.displa
 $('#btnArchive').addEventListener('click', openAdminDrawer);
 $('#archiveClose').addEventListener('click', () => { $('#archivePanel').style.display = 'none'; });
 if ($('#btnBannerKeys')) $('#btnBannerKeys').addEventListener('click', openAdminDrawer);
+if ($('#emptyOpenSearch')) $('#emptyOpenSearch').addEventListener('click', openSearch);
+if ($('#emptyOpenGallery')) $('#emptyOpenGallery').addEventListener('click', () => setGalleryMode(true));
+if ($('#emptyOpenArchive')) $('#emptyOpenArchive').addEventListener('click', openAdminDrawer);
 $('#btnExport').addEventListener('click', () => {
   if (state.currentConvId) openExport(state.currentConvId);
 });

@@ -13,7 +13,15 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-from .schema import SCHEMA_SQL, SCHEMA_VERSION
+from .schema import (
+    FTS_REVISION,
+    FTS_TYPES,
+    SCHEMA_SQL,
+    SCHEMA_VERSION,
+    create_fts_triggers,
+    drop_fts_triggers,
+    rebuild_fts_filtered,
+)
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +59,30 @@ class VaultStore:
                 "INSERT OR REPLACE INTO meta(k, v) VALUES ('schema_version', ?)",
                 (str(SCHEMA_VERSION),),
             )
+            row_rev = conn.execute(
+                "SELECT v FROM meta WHERE k='fts_revision'"
+            ).fetchone()
+            cur_rev = str(row_rev[0]) if row_rev else ""
+            trig_row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='messages_ai'"
+            ).fetchone()
+            trig_sql = (trig_row[0] or "") if trig_row else ""
+            missing_types = any(f"'{t}'" not in trig_sql for t in FTS_TYPES)
+            if cur_rev != str(FTS_REVISION) or missing_types:
+                has_msgs = (
+                    conn.execute("SELECT 1 FROM messages LIMIT 1").fetchone() is not None
+                )
+                drop_fts_triggers(conn)
+                create_fts_triggers(conn)
+                if cur_rev != str(FTS_REVISION) and has_msgs:
+                    log.info(
+                        "Upgrading FTS5 triggers & index to revision %s", FTS_REVISION
+                    )
+                    rebuild_fts_filtered(conn)
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta(k, v) VALUES ('fts_revision', ?)",
+                    (str(FTS_REVISION),),
+                )
 
     @contextmanager
     def read_conn(self) -> Iterator[sqlite3.Connection]:

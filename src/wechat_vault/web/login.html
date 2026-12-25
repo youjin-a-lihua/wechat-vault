@@ -12,7 +12,7 @@
     const dark = t === 'dark' || (!t && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     const meta = document.getElementById('metaThemeColor');
-    if (meta) meta.setAttribute('content', dark ? '#121211' : '#FAF9F7');
+    if (meta) meta.setAttribute('content', dark ? '#110f0d' : '#f5f0e4');
   } catch {}
 })();
 </script>
@@ -21,6 +21,11 @@
 <body>
 <div class="wrap">
   <div class="card">
+    <span class="corner tl" aria-hidden="true">+</span>
+    <span class="corner tr" aria-hidden="true">+</span>
+    <span class="corner bl" aria-hidden="true">+</span>
+    <span class="corner br" aria-hidden="true">+</span>
+    <div class="badge">ARCHIVE · V2</div>
     <h1>微信方舟</h1>
     <p class="sub" id="sub">正在检查状态…</p>
 
@@ -32,7 +37,7 @@
         <input id="pw2" type="password" placeholder="再次输入确认" autocomplete="new-password">
       </div>
       <button type="submit" id="setupBtn">创建并进入</button>
-      <button type="button" id="skipBtn" class="ghost">暂不设置，直接进入</button>
+      <button type="button" id="skipBtn" class="ghost" hidden>暂不设置，直接进入</button>
       <div id="setupMsg" class="msg"></div>
     </form>
 
@@ -65,6 +70,7 @@
       sub.textContent = setup ? '首次使用，设置阅览室密码' : '输入密码以解锁归档记录';
       setupForm.hidden = !setup;
       loginForm.hidden = setup;
+      $('#skipBtn').hidden = !d.can_skip;
       if (setup) $('#pw1').focus();
     } catch {
       sub.textContent = '无法连接服务';

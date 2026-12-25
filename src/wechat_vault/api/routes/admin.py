@@ -360,9 +360,14 @@ def api_raw_archives(req: Request):
 def api_wechat_status(req: Request):
     settings = req.app.state.settings
     st_file = settings.wechat_status_file
+    can_install = settings.wechat_ctl_script.is_file()
     if st_file.is_file():
         try:
-            return json.loads(st_file.read_text(encoding="utf-8"))
+            d = json.loads(st_file.read_text(encoding="utf-8"))
+            if isinstance(d, dict):
+                d.setdefault("can_install_local", can_install)
+                d.setdefault("desktop_configured", bool(settings.wechat_desktop_port))
+                return d
         except Exception:
             pass
     installed = (settings.data_dir / "wechat" / "opt" / "wechat" / "wechat").is_file()
@@ -370,8 +375,14 @@ def api_wechat_status(req: Request):
         "phase": "idle",
         "percent": 0,
         "installed": installed,
+        "can_install_local": can_install,
+        "desktop_configured": bool(settings.wechat_desktop_port),
         "version": "",
-        "message": "已安装" if installed else "未检测到微信桌面容器或尚未安装",
+        "message": (
+            "桌面侧车文件已就绪（请确认侧车容器运行中）"
+            if installed
+            else "轻量核心模式：可选启用 Compose wechat 侧车容器"
+        ),
     }
 
 

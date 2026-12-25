@@ -1,0 +1,910 @@
+/* ==========================================================================
+   WeChat Vault v2 — Atelier / Zine Theme (adapted from comic-reader)
+   - Day Mode  (`data-theme="light"`): P2 东京纸墨画报 (Tokyo Risograph Zine)
+   - Night Mode (`data-theme="dark"`): P1 暗房建筑光影 (Nocturnal Atelier)
+   Zero external fonts/CDNs; CSP 'self' compatible; GPU-only subtle motion.
+   ========================================================================== */
+
+/* ── 1. Token Declarations ── */
+html[data-design="atelier"] {
+  --at-font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --at-font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", Georgia, serif;
+  --at-font-mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+  --at-grain-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+  --at-grain-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.055'/%3E%3C/svg%3E");
+  --at-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --wk-font-sans: var(--at-font-sans);
+  --wk-font-serif: var(--at-font-serif);
+}
+
+/* Day Mode = P2 Tokyo Risograph Zine */
+html[data-design="atelier"][data-theme="light"] {
+  --wk-bg: #f5f0e4;
+  --wk-surface: #fbf8f0;
+  --wk-surface-2: #ece5d5;
+  --wk-raised: #e2d9c5;
+  --wk-line: #0e0f13;
+  --wk-line-soft: rgba(14, 15, 19, 0.16);
+  --wk-line-strong: #0e0f13;
+  --wk-hairline: rgba(14, 15, 19, 0.14);
+  --wk-ink: #0e0f13;
+  --wk-muted: #47443d;
+  --wk-code: #676359;
+  --wk-accent: #2455ff;
+  --wk-accent-soft: rgba(36, 85, 255, 0.12);
+  --wk-on-accent: #ffffff;
+  --at-secondary: #c9ff2e;
+  --at-secondary-fg: #0e0f13;
+  --wk-danger: #c62828;
+  --wk-ok: #1b7f46;
+  --wk-warn: #9a6700;
+  --wk-glass: rgba(245, 240, 228, 0.94);
+  --wk-glass-heavy: rgba(251, 248, 240, 0.98);
+  --at-border-w: 2px;
+  --at-radius: 0px;
+  --at-shadow-card: 4px 4px 0 #0e0f13;
+  --at-shadow-sm: 2px 2px 0 #0e0f13;
+  --at-shadow-hover: 5px 5px 0 #2455ff;
+  --wk-shadow-card: 4px 4px 0 #0e0f13;
+  --wk-shadow-float: 5px 5px 0 #0e0f13;
+  --wk-shadow-cover: 2px 2px 0 #0e0f13;
+
+  --bubble-other: #fbf8f0;
+  --bubble-other-border: #0e0f13;
+  --bubble-other-text: #0e0f13;
+  --bubble-me: #edf2ff;
+  --bubble-me-border: #0e0f13;
+  --bubble-me-text: #0e0f13;
+  --quote-bg: #ece5d5;
+  color-scheme: light;
+}
+
+/* Night Mode = P1 Nocturnal Atelier */
+html[data-design="atelier"][data-theme="dark"] {
+  --wk-bg: #110f0d;
+  --wk-surface: #191613;
+  --wk-surface-2: #211d19;
+  --wk-raised: #2a2520;
+  --wk-line: rgba(244, 241, 234, 0.16);
+  --wk-line-soft: rgba(244, 241, 234, 0.11);
+  --wk-line-strong: rgba(244, 241, 234, 0.30);
+  --wk-hairline: rgba(244, 241, 234, 0.12);
+  --wk-ink: #f4f1ea;
+  --wk-muted: #a39d92;
+  --wk-code: #8b857b;
+  --wk-accent: #d91e63;
+  --wk-accent-soft: rgba(217, 30, 99, 0.16);
+  --wk-on-accent: #ffffff;
+  --at-secondary: #d2b48c;
+  --at-secondary-fg: #110f0d;
+  --wk-danger: #f06565;
+  --wk-ok: #7bc48f;
+  --wk-warn: #d2b48c;
+  --wk-glass: rgba(17, 15, 13, 0.90);
+  --wk-glass-heavy: rgba(25, 22, 19, 0.96);
+  --at-border-w: 1px;
+  --at-radius: 2px;
+  --at-shadow-card: 0 22px 46px -22px rgba(0, 0, 0, 0.85);
+  --at-shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.45);
+  --at-shadow-hover: 0 18px 40px -16px rgba(0, 0, 0, 0.90), 0 0 0 1px rgba(217, 30, 99, 0.55);
+  --wk-shadow-card: 0 22px 46px -22px rgba(0, 0, 0, 0.85);
+  --wk-shadow-float: 0 22px 54px -12px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(244, 241, 234, 0.16);
+  --wk-shadow-cover: 0 2px 8px rgba(0, 0, 0, 0.42);
+
+  --bubble-other: #191613;
+  --bubble-other-border: rgba(244, 241, 234, 0.16);
+  --bubble-other-text: #f4f1ea;
+  --bubble-me: #24171c;
+  --bubble-me-border: rgba(217, 30, 99, 0.42);
+  --bubble-me-text: #f4f1ea;
+  --quote-bg: rgba(244, 241, 234, 0.06);
+  color-scheme: dark;
+}
+
+/* Override Monet color-mix bubble override inside Atelier light/dark so signature contrast stays exact */
+html[data-design="atelier"][data-theme="light"] {
+  --bubble-me: #edf2ff;
+  --bubble-me-border: #0e0f13;
+  --accent-hover: #1a43d6;
+}
+html[data-design="atelier"][data-theme="dark"] {
+  --bubble-me: #24171c;
+  --bubble-me-border: rgba(217, 30, 99, 0.42);
+  --accent-hover: #f0387d;
+}
+
+/* ── 2. Ambient Paper / Darkroom Canvas ── */
+.atelier-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+html[data-design="atelier"][data-theme="light"] .atelier-bg {
+  background-color: #f5f0e4;
+  background-image:
+    radial-gradient(rgba(14, 15, 19, 0.06) 1px, transparent 1px),
+    var(--at-grain-light);
+  background-size: 22px 22px, 180px 180px;
+}
+
+html[data-design="atelier"][data-theme="light"] .atelier-bg::before {
+  content: "";
+  position: absolute;
+  inset: -12%;
+  background:
+    radial-gradient(48% 46% at 84% 12%, rgba(36, 85, 255, 0.07), transparent 66%),
+    radial-gradient(46% 48% at 14% 20%, rgba(255, 255, 255, 0.72), transparent 64%),
+    radial-gradient(50% 42% at 62% 94%, rgba(201, 255, 46, 0.08), transparent 68%);
+}
+
+html[data-design="atelier"][data-theme="dark"] .atelier-bg {
+  background-color: #110f0d;
+  background-image:
+    radial-gradient(58% 58% at 78% 18%, rgba(217, 30, 99, 0.14), transparent 64%),
+    radial-gradient(54% 62% at 16% 24%, rgba(168, 134, 92, 0.11), transparent 66%),
+    radial-gradient(62% 52% at 50% 92%, rgba(140, 28, 72, 0.09), transparent 68%),
+    var(--at-grain-dark);
+}
+
+html[data-design="atelier"],
+html[data-design="atelier"] body {
+  background: transparent;
+}
+
+html[data-design="atelier"] #app {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+
+/* ── 3. Editorial Top Masthead (mirrors comic-reader Zine bar) ── */
+html[data-design="atelier"] .wk-header {
+  height: 58px;
+  padding: 0 22px;
+  background: var(--wk-glass);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: var(--at-border-w) solid var(--wk-line);
+}
+
+html[data-design="atelier"] .wk-masthead {
+  gap: 10px;
+}
+
+.at-brand-mark {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  flex: none;
+  border: 2px solid var(--wk-line);
+  background: var(--at-secondary);
+  box-shadow: 1.5px 1.5px 0 var(--wk-line);
+}
+html[data-design="atelier"][data-theme="dark"] .at-brand-mark {
+  border: 1px solid var(--at-secondary);
+  box-shadow: none;
+}
+
+html[data-design="atelier"] .wk-masthead h1 {
+  font-family: var(--at-font-sans);
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+html[data-design="atelier"][data-theme="dark"] .wk-masthead h1 {
+  font-family: var(--at-font-serif);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+/* Centered Zine Nav Strip */
+html[data-design="atelier"] .desktop-nav {
+  gap: 4px;
+  padding: 3px;
+  background: var(--wk-surface);
+  border: var(--at-border-w) solid var(--wk-line);
+  border-radius: var(--at-radius);
+  box-shadow: var(--at-shadow-sm);
+}
+
+html[data-design="atelier"] .desktop-nav .nav-item {
+  height: 30px;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--wk-muted);
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid transparent;
+  transition: background-color 140ms var(--at-ease), color 140ms var(--at-ease), transform 140ms var(--at-ease);
+}
+html[data-design="atelier"] .desktop-nav .nav-item::after {
+  display: none;
+}
+html[data-design="atelier"] .desktop-nav .nav-item:hover {
+  color: var(--wk-ink);
+  background: var(--wk-surface-2);
+}
+html[data-design="atelier"] .desktop-nav .nav-item.active {
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  border-color: var(--wk-line);
+  font-weight: 800;
+}
+html[data-design="atelier"][data-theme="dark"] .desktop-nav .nav-item.active {
+  border-color: transparent;
+}
+
+/* Top-Right Boxed Tool Buttons (matches comic-reader screenshot) */
+/* Atelier uses fixed dual-soul Day (Zine) / Night (Nocturnal) palettes, so hide legacy Monet palette switcher */
+html[data-design="atelier"] .hd-pop-anchor:has(#btnPalette) {
+  display: none;
+}
+html[data-design="atelier"] .header-actions {
+  gap: 6px;
+}
+html[data-design="atelier"] .header-actions .icon-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--at-radius);
+  background: var(--wk-surface);
+  border: var(--at-border-w) solid var(--wk-line);
+  color: var(--wk-ink);
+  box-shadow: var(--at-shadow-sm);
+  transition: transform 130ms var(--at-ease), box-shadow 130ms var(--at-ease), background-color 130ms var(--at-ease);
+}
+html[data-design="atelier"] .header-actions .icon-btn:hover {
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--wk-line);
+}
+html[data-design="atelier"][data-theme="dark"] .header-actions .icon-btn:hover {
+  box-shadow: 0 0 0 1px var(--at-secondary);
+  transform: none;
+}
+
+html[data-design="atelier"] .user-avatar {
+  width: 32px;
+  height: 32px;
+  margin-left: 2px;
+  border-radius: var(--at-radius);
+  background: var(--wk-accent);
+  color: var(--wk-on-accent);
+  border: var(--at-border-w) solid var(--wk-line);
+  font-weight: 800;
+  box-shadow: var(--at-shadow-sm);
+}
+
+/* ── 4. Popovers ── */
+html[data-design="atelier"] .wk-popover,
+html[data-design="atelier"] .acct-menu {
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid var(--wk-line);
+  background: var(--wk-surface);
+  box-shadow: var(--at-shadow-card);
+}
+html[data-design="atelier"] .wk-palette-card {
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid var(--wk-line-soft);
+}
+html[data-design="atelier"] .wk-palette-card.active {
+  border-color: var(--wk-line);
+  background: var(--at-secondary);
+  box-shadow: var(--at-shadow-sm);
+}
+html[data-design="atelier"] .wk-palette-card.active .p-name {
+  color: var(--at-secondary-fg);
+  font-weight: 800;
+}
+html[data-design="atelier"] .acct-opt {
+  border-bottom-color: var(--wk-line-soft);
+}
+html[data-design="atelier"] .acct-opt.active {
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+}
+
+/* ── 5. Sidebar ── */
+html[data-design="atelier"] #sidebar {
+  background: rgba(251, 248, 240, 0.72);
+  border-right: var(--at-border-w) solid var(--wk-line);
+}
+html[data-design="atelier"][data-theme="dark"] #sidebar {
+  background: rgba(25, 22, 19, 0.72);
+}
+
+html[data-design="atelier"] #keyBanner {
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid var(--wk-line);
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  box-shadow: var(--at-shadow-sm);
+  font-weight: 600;
+}
+html[data-design="atelier"] #keyBanner button {
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid var(--wk-line);
+  background: var(--wk-accent);
+  color: var(--wk-on-accent);
+  font-weight: 700;
+}
+
+html[data-design="atelier"] #convSearch {
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid var(--wk-line);
+  background: var(--wk-surface);
+  font-weight: 500;
+  box-shadow: var(--at-shadow-sm);
+}
+html[data-design="atelier"] #convSearch:focus {
+  border-color: var(--wk-accent);
+  box-shadow: 2px 2px 0 var(--wk-accent);
+}
+html[data-design="atelier"][data-theme="dark"] #convSearch:focus {
+  box-shadow: none;
+}
+
+html[data-design="atelier"] #convControls {
+  padding: 6px 14px 10px;
+  border-bottom: var(--at-border-w) solid var(--wk-line);
+}
+
+html[data-design="atelier"] .group-chips {
+  gap: 0;
+  border: var(--at-border-w) solid var(--wk-line);
+  background: var(--wk-surface);
+  box-shadow: var(--at-shadow-sm);
+}
+html[data-design="atelier"] .gf-chip {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wk-muted);
+  border-right: 1px solid var(--wk-line-soft);
+}
+html[data-design="atelier"] .gf-chip:last-child { border-right: 0; }
+html[data-design="atelier"] .gf-chip::after { display: none; }
+html[data-design="atelier"] .gf-chip.active {
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  font-weight: 800;
+}
+
+html[data-design="atelier"] #sortTabs {
+  gap: 3px;
+  padding-bottom: 0;
+}
+html[data-design="atelier"] .tab {
+  border-radius: var(--at-radius);
+  padding: 4px 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+html[data-design="atelier"] .tab.active {
+  background: var(--wk-accent);
+  color: var(--wk-on-accent);
+  border-color: var(--wk-line);
+}
+
+html[data-design="atelier"] #convList {
+  padding: 8px 10px;
+}
+html[data-design="atelier"] .conv-item {
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid transparent;
+  margin-bottom: 4px;
+  padding: 9px 10px;
+  transition: background-color 120ms var(--at-ease), transform 120ms var(--at-ease), box-shadow 120ms var(--at-ease);
+}
+html[data-design="atelier"] .conv-item:hover {
+  background: var(--wk-surface);
+  border-color: var(--wk-line-soft);
+}
+html[data-design="atelier"] .conv-item.active {
+  background: var(--wk-surface);
+  border-color: var(--wk-line);
+  box-shadow: var(--at-shadow-sm);
+}
+html[data-design="atelier"][data-theme="light"] .conv-item.active {
+  border-left: 4px solid var(--wk-accent);
+}
+html[data-design="atelier"][data-theme="dark"] .conv-item.active {
+  border-left: 3px solid var(--wk-accent);
+}
+
+html[data-design="atelier"] .avatar {
+  border-radius: var(--at-radius);
+  border: 1.5px solid var(--wk-line);
+  box-shadow: none;
+}
+
+html[data-design="atelier"] #sbFooter {
+  background: var(--wk-surface);
+  border-top: var(--at-border-w) solid var(--wk-line);
+  font-family: var(--at-font-mono);
+  font-size: 11px;
+  letter-spacing: 0.01em;
+}
+
+/* ── 6. Right Reading Stage & Poster Empty State ── */
+html[data-design="atelier"] #chat {
+  background: transparent;
+}
+
+html[data-design="atelier"] .empty-stage {
+  position: relative;
+  max-width: 520px;
+  width: 100%;
+  padding: 46px 40px 40px;
+  background: var(--wk-surface);
+  border: var(--at-border-w) solid var(--wk-line);
+  box-shadow: var(--at-shadow-card);
+  text-align: left;
+}
+.at-crosshair {
+  position: absolute;
+  font-family: var(--at-font-mono);
+  font-size: 14px;
+  line-height: 1;
+  color: var(--wk-accent);
+  user-select: none;
+  pointer-events: none;
+}
+.at-crosshair.tl { top: 8px; left: 10px; }
+.at-crosshair.tr { top: 8px; right: 10px; }
+.at-crosshair.bl { bottom: 8px; left: 10px; }
+.at-crosshair.br { bottom: 8px; right: 10px; }
+
+.at-stage-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 18px;
+  padding: 4px 10px;
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  border: var(--at-border-w) solid var(--wk-line);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+.at-stage-meta {
+  display: inline-block;
+  margin-left: 10px;
+  font-family: var(--at-font-mono);
+  font-size: 11px;
+  color: var(--wk-code);
+  letter-spacing: 0.06em;
+}
+html[data-design="atelier"] .empty-stage h2 {
+  font-family: var(--at-font-sans);
+  font-size: 30px;
+  font-weight: 900;
+  letter-spacing: -0.025em;
+  margin-bottom: 12px;
+}
+html[data-design="atelier"][data-theme="dark"] .empty-stage h2 {
+  font-family: var(--at-font-serif);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+html[data-design="atelier"] .empty-stage p {
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--wk-muted);
+}
+.at-stage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+}
+.at-stage-actions .btn-mini {
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.at-stage-actions .btn-mini.lime {
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  border-color: var(--wk-line);
+}
+
+/* Chat Header */
+html[data-design="atelier"] #chatHeader {
+  height: 58px;
+  background: var(--wk-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: var(--at-border-w) solid var(--wk-line);
+}
+html[data-design="atelier"] .ch-meta h3 {
+  font-family: var(--at-font-sans);
+  font-size: 16.5px;
+  font-weight: 800;
+}
+html[data-design="atelier"][data-theme="dark"] .ch-meta h3 {
+  font-family: var(--at-font-serif);
+  font-size: 18px;
+  font-weight: 600;
+}
+html[data-design="atelier"] .ic-btn {
+  border-radius: var(--at-radius);
+  border: 1px solid transparent;
+}
+html[data-design="atelier"] .ic-btn:hover {
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  border-color: var(--wk-line);
+}
+
+/* Type Filter Bar */
+html[data-design="atelier"] #chatTypeBar {
+  padding: 8px 24px;
+  gap: 8px;
+  background: var(--wk-surface);
+  border-bottom: var(--at-border-w) solid var(--wk-line);
+}
+html[data-design="atelier"] .type-chip {
+  padding: 4px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wk-muted);
+  border: var(--at-border-w) solid var(--wk-line-soft);
+  background: var(--wk-bg);
+}
+html[data-design="atelier"] .type-chip::after { display: none; }
+html[data-design="atelier"] .type-chip:hover {
+  color: var(--wk-ink);
+  border-color: var(--wk-line);
+}
+html[data-design="atelier"] .type-chip.active {
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  border-color: var(--wk-line);
+  font-weight: 800;
+  box-shadow: var(--at-shadow-sm);
+}
+
+/* In-Page Find Bar */
+html[data-design="atelier"] #findBar {
+  background: var(--wk-surface);
+  border-bottom: var(--at-border-w) solid var(--wk-line);
+}
+html[data-design="atelier"] #findInput,
+html[data-design="atelier"] #findBar button {
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid var(--wk-line);
+  background: var(--wk-bg);
+}
+html[data-design="atelier"] #findBar button:hover {
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+}
+
+/* Messages */
+html[data-design="atelier"] #dayDivider {
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid var(--wk-line);
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  font-family: var(--at-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  box-shadow: var(--at-shadow-sm);
+}
+html[data-design="atelier"] .day-sep span {
+  display: inline-block;
+  padding: 2px 10px;
+  border: 1px solid var(--wk-line-soft);
+  background: var(--wk-surface);
+  font-family: var(--at-font-mono);
+  font-size: 11px;
+  color: var(--wk-muted);
+}
+
+html[data-design="atelier"] .bubble {
+  border-radius: var(--at-radius);
+  border-width: 1.5px;
+  box-shadow: 2px 2px 0 rgba(14, 15, 19, 0.90);
+}
+html[data-design="atelier"][data-theme="dark"] .bubble {
+  border-width: 1px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+html[data-design="atelier"][data-theme="light"] .msg.me .bubble {
+  border-right: 4px solid var(--wk-accent);
+}
+html[data-design="atelier"] .quote-box {
+  border-radius: var(--at-radius);
+  border-left: 3px solid var(--wk-accent);
+}
+html[data-design="atelier"] .media-wrap {
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid var(--wk-line);
+  box-shadow: var(--at-shadow-sm);
+}
+html[data-design="atelier"] .hd-tag {
+  border-radius: var(--at-radius);
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  border: 1px solid var(--wk-line);
+  font-weight: 800;
+}
+html[data-design="atelier"] .file-ic,
+html[data-design="atelier"] .gal-file-ic {
+  border-radius: var(--at-radius);
+  border: 1.5px solid var(--wk-line);
+  background: var(--wk-accent);
+  color: var(--wk-on-accent);
+  font-family: var(--at-font-mono);
+  font-weight: 800;
+}
+html[data-design="atelier"] .pay-card {
+  border-radius: var(--at-radius);
+  border-width: 1.5px;
+}
+
+/* Load More & Jump Bottom */
+html[data-design="atelier"] .lm-btn,
+html[data-design="atelier"] #jumpToday {
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid var(--wk-line);
+  background: var(--wk-surface);
+  color: var(--wk-ink);
+  font-weight: 700;
+  box-shadow: var(--at-shadow-sm);
+}
+html[data-design="atelier"] .lm-btn:hover,
+html[data-design="atelier"] #jumpToday:hover {
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--wk-line);
+}
+html[data-design="atelier"] #jumpToday {
+  background: var(--wk-accent);
+  color: var(--wk-on-accent);
+}
+
+/* ── 7. Gallery View ── */
+html[data-design="atelier"] .gal-head {
+  background: var(--wk-glass);
+  border-bottom: var(--at-border-w) solid var(--wk-line);
+}
+html[data-design="atelier"] .gal-head h3 {
+  font-family: var(--at-font-sans);
+  font-weight: 800;
+}
+html[data-design="atelier"] .gal-tabs {
+  gap: 0;
+  border: var(--at-border-w) solid var(--wk-line);
+  background: var(--wk-surface);
+  box-shadow: var(--at-shadow-sm);
+}
+html[data-design="atelier"] .gal-tab {
+  padding: 5px 14px;
+  font-size: 12.5px;
+  font-weight: 700;
+  border-right: 1px solid var(--wk-line-soft);
+}
+html[data-design="atelier"] .gal-tab:last-child { border-right: 0; }
+html[data-design="atelier"] .gal-tab::after { display: none; }
+html[data-design="atelier"] .gal-tab.active {
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+}
+html[data-design="atelier"] .gal-card {
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid var(--wk-line);
+  box-shadow: var(--at-shadow-sm);
+  transition: transform 150ms var(--at-ease), box-shadow 150ms var(--at-ease);
+}
+html[data-design="atelier"] .gal-card:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: var(--at-shadow-hover);
+}
+html[data-design="atelier"] .gal-hd {
+  border-radius: var(--at-radius);
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  border: 1px solid var(--wk-line);
+  font-weight: 800;
+}
+html[data-design="atelier"] .gal-jump,
+html[data-design="atelier"] .gal-vid-badge {
+  border-radius: var(--at-radius);
+}
+html[data-design="atelier"] .gal-files {
+  border-top: var(--at-border-w) solid var(--wk-line);
+}
+html[data-design="atelier"] .gal-file-row {
+  border-bottom: 1px solid var(--wk-line-soft);
+}
+
+/* ── 8. Buttons, Modals, Search, Calendar, Stats, Admin ── */
+html[data-design="atelier"] .btn-mini,
+html[data-design="atelier"] .exp-btn {
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid var(--wk-line);
+  background: var(--wk-surface);
+  color: var(--wk-ink);
+  font-weight: 700;
+  box-shadow: var(--at-shadow-sm);
+  transition: transform 120ms var(--at-ease), box-shadow 120ms var(--at-ease), background-color 120ms var(--at-ease);
+}
+html[data-design="atelier"] .btn-mini:hover {
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  border-color: var(--wk-line);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--wk-line);
+}
+html[data-design="atelier"] .btn-mini.primary,
+html[data-design="atelier"] .exp-btn {
+  background: var(--wk-accent);
+  color: var(--wk-on-accent);
+  border-color: var(--wk-line);
+}
+html[data-design="atelier"] .btn-mini.primary:hover,
+html[data-design="atelier"] .exp-btn:hover {
+  opacity: 0.94;
+  color: var(--wk-on-accent);
+  background: var(--wk-accent);
+}
+html[data-design="atelier"] .btn-mini.danger {
+  background: var(--wk-danger);
+  color: #fff;
+  border-color: var(--wk-line);
+}
+
+html[data-design="atelier"] .modal {
+  background: rgba(14, 15, 19, 0.56);
+}
+html[data-design="atelier"] .modal-card {
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid var(--wk-line);
+  box-shadow: 6px 6px 0 #0e0f13;
+}
+html[data-design="atelier"][data-theme="dark"] .modal-card {
+  box-shadow: var(--wk-shadow-float);
+}
+html[data-design="atelier"] .modal-head {
+  background: var(--wk-bg);
+  border-bottom: var(--at-border-w) solid var(--wk-line);
+}
+html[data-design="atelier"] .modal-head h3 {
+  font-family: var(--at-font-sans);
+  font-weight: 800;
+}
+html[data-design="atelier"][data-theme="dark"] .modal-head h3 {
+  font-family: var(--at-font-serif);
+  font-weight: 600;
+}
+html[data-design="atelier"] .modal-head input,
+html[data-design="atelier"] .date-range input,
+html[data-design="atelier"] .adm-key-box textarea {
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid var(--wk-line);
+  background: var(--wk-surface);
+}
+
+html[data-design="atelier"] #findFilterBar {
+  border-bottom: var(--at-border-w) solid var(--wk-line);
+  background: var(--wk-bg);
+}
+html[data-design="atelier"] .seg {
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid var(--wk-line);
+}
+html[data-design="atelier"] .scope-btn.active {
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  font-weight: 800;
+}
+html[data-design="atelier"] .chip,
+html[data-design="atelier"] .q-btn {
+  border-radius: var(--at-radius);
+  border: 1.5px solid var(--wk-line-soft);
+  font-weight: 600;
+}
+html[data-design="atelier"] .chip.active {
+  border-color: var(--wk-line);
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  font-weight: 800;
+}
+
+html[data-design="atelier"] .res-item {
+  border-bottom-color: var(--wk-line-soft);
+}
+html[data-design="atelier"] .hit,
+html[data-design="atelier"] .find-hit {
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  border-radius: 0;
+  font-weight: 700;
+  padding: 0 3px;
+}
+html[data-design="atelier"] .find-hit.cur {
+  background: var(--wk-accent);
+  color: var(--wk-on-accent);
+}
+
+html[data-design="atelier"] .cal-cell {
+  border-radius: var(--at-radius);
+  border: 1px solid var(--wk-line-soft);
+}
+html[data-design="atelier"] .cal-cell.has {
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  border: var(--at-border-w) solid var(--wk-line);
+}
+html[data-design="atelier"] .cal-cell.has .cc-n {
+  color: var(--at-secondary-fg);
+  font-weight: 700;
+}
+html[data-design="atelier"] .cal-bar,
+html[data-design="atelier"] .bar-track,
+html[data-design="atelier"] .jp-bar {
+  border-radius: var(--at-radius);
+  border: 1px solid var(--wk-line-soft);
+}
+html[data-design="atelier"] .cal-bar i,
+html[data-design="atelier"] .bar-fill,
+html[data-design="atelier"] .jp-bar i {
+  border-radius: var(--at-radius);
+}
+
+html[data-design="atelier"] .stat-card {
+  border: var(--at-border-w) solid var(--wk-line);
+  background: var(--wk-bg);
+  box-shadow: var(--at-shadow-sm);
+}
+html[data-design="atelier"] .stat-card .v {
+  font-family: var(--at-font-mono);
+  font-weight: 800;
+}
+html[data-design="atelier"] .adm-sec {
+  border-bottom: 1px solid var(--wk-line-soft);
+}
+html[data-design="atelier"] .job-progress {
+  border-radius: var(--at-radius);
+  border: var(--at-border-w) solid var(--wk-line);
+  background: var(--wk-bg);
+}
+html[data-design="atelier"] .lb-badge,
+html[data-design="atelier"] .lb-btn {
+  border-radius: var(--at-radius);
+}
+html[data-design="atelier"] .lb-badge {
+  background: var(--at-secondary);
+  color: var(--at-secondary-fg);
+  font-weight: 800;
+}
+
+/* Mobile Bottom Nav */
+@media (max-width: 820px) {
+  html[data-design="atelier"] .wk-mobile-nav {
+    border-top: var(--at-border-w) solid var(--wk-line);
+    background: var(--wk-glass);
+  }
+  html[data-design="atelier"] .mnav-item.active {
+    background: var(--at-secondary);
+    color: var(--at-secondary-fg);
+    border: 1.5px solid var(--wk-line);
+    font-weight: 800;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-design="atelier"] * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

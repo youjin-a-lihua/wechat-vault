@@ -1,8 +1,9 @@
-const VER = 'wv-v2.4.0';
+const VER = 'wv-v2.6.0';
 const ASSETS = [
   '/manifest.webmanifest',
   '/css/tokens.css',
   '/css/app.css',
+  '/css/atelier.css',
   '/js/state.js',
   '/js/api.js',
   '/js/utils.js',

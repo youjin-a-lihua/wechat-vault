@@ -105,14 +105,16 @@ export async function loadLatestWindow() {
 
 export async function loadOlder(silent = false) {
   if (!state.currentConvId || state.loadingWindow || !state.hasOlder) return;
-  state.loadingWindow = true;
+  const reqId = winReqId;
   const convId = state.currentConvId;
+  const filterType = state.chatTypeFilter || '';
+  state.loadingWindow = true;
   const sc = $('#msgScroller');
   const prevH = sc.scrollHeight;
   const prevTop = sc.scrollTop;
   try {
     const d = await api(buildMsgQuery(state.descEnd, state.pageSize));
-    if (state.currentConvId !== convId) return;
+    if (reqId !== winReqId || state.currentConvId !== convId || (state.chatTypeFilter || '') !== filterType) return;
     const olderAsc = d.items || [];
     if (!olderAsc.length) {
       state.hasOlder = false;
@@ -136,14 +138,16 @@ export async function loadOlder(silent = false) {
     updateScrollUI();
     if (!silent) updateDayDivider();
   } finally {
-    state.loadingWindow = false;
+    if (reqId === winReqId) state.loadingWindow = false;
   }
 }
 
 export async function loadNewer() {
   if (!state.currentConvId || state.loadingWindow || !state.hasNewer) return;
-  state.loadingWindow = true;
+  const reqId = winReqId;
   const convId = state.currentConvId;
+  const filterType = state.chatTypeFilter || '';
+  state.loadingWindow = true;
   const sc = $('#msgScroller');
   const prevTop = sc.scrollTop;
   try {
@@ -155,7 +159,7 @@ export async function loadNewer() {
       return;
     }
     const d = await api(buildMsgQuery(nextStart, count));
-    if (state.currentConvId !== convId) return;
+    if (reqId !== winReqId || state.currentConvId !== convId || (state.chatTypeFilter || '') !== filterType) return;
     const newerAsc = d.items || [];
     state.descStart = nextStart;
     state.hasNewer = Boolean(d.has_newer);
@@ -171,7 +175,7 @@ export async function loadNewer() {
     updateScrollUI();
     updateDayDivider();
   } finally {
-    state.loadingWindow = false;
+    if (reqId === winReqId) state.loadingWindow = false;
   }
 }
 

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-wk-palette="pine" data-theme="light">
+<html lang="zh-CN" data-design="atelier" data-wk-palette="sea" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" id="metaThemeColor" content="#FAF9F7">
+<meta name="theme-color" id="metaThemeColor" content="#f5f0e4">
 <title>微信方舟 · WeChat Vault</title>
 <script>
 (() => {
@@ -13,15 +13,17 @@
     html.dataset.theme = t === 'dark' ? 'dark' : 'light';
     const p = localStorage.getItem('wv_palette');
     const valid = ['pine', 'sea', 'iris', 'carmine', 'wheat', 'graphite'];
-    html.dataset.wkPalette = valid.includes(p) ? p : 'pine';
+    html.dataset.wkPalette = valid.includes(p) ? p : 'sea';
   } catch {}
 })();
 </script>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/css/tokens.css">
 <link rel="stylesheet" href="/css/app.css">
+<link rel="stylesheet" href="/css/atelier.css">
 </head>
 <body>
+<div class="atelier-bg" aria-hidden="true"></div>
 <svg class="ico-sprite" aria-hidden="true">
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4"/><path d="M15.8 15.8l4.4 4.4"/></symbol>
   <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="9.2" cy="10" r="1.1" fill="currentColor" stroke="none"/><circle cx="12.6" cy="8.2" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.3" cy="10.8" r="1.1" fill="currentColor" stroke="none"/><path d="M14.5 14.8c0-1.3 1.1-2.2 2.4-2.2 1.1 0 2.6.5 2.6 2.1"/></symbol>
@@ -44,6 +46,7 @@
 <div id="app">
   <header id="topHeader" class="wk-header">
     <div class="wk-masthead">
+      <span class="at-brand-mark" aria-hidden="true"></span>
       <h1>微信方舟</h1>
     </div>
 
@@ -160,8 +163,21 @@
       <div id="chatView">
         <div id="emptyState">
           <div class="empty-stage">
+            <span class="at-crosshair tl" aria-hidden="true">+</span>
+            <span class="at-crosshair tr" aria-hidden="true">+</span>
+            <span class="at-crosshair bl" aria-hidden="true">+</span>
+            <span class="at-crosshair br" aria-hidden="true">+</span>
+            <div>
+              <span class="at-stage-badge">微信方舟 · 私人阅览室</span>
+              <span class="at-stage-meta">ARCHIVE / V2</span>
+            </div>
             <h2>微信数据方舟</h2>
-            <p>从左侧选择任意会话阅读归档记录，或使用上方检索与媒体库浏览全文及图片。</p>
+            <p>从左侧选择任意会话阅读归档记录，或使用上方检索与媒体库浏览全文、图片与文件。</p>
+            <div class="at-stage-actions">
+              <button type="button" class="btn-mini primary" id="emptyOpenSearch">全局搜索</button>
+              <button type="button" class="btn-mini lime" id="emptyOpenGallery">浏览媒体库</button>
+              <button type="button" class="btn-mini" id="emptyOpenArchive">同步与密钥</button>
+            </div>
           </div>
         </div>
 

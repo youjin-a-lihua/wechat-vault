@@ -25,8 +25,19 @@ def login_page():
 
 @router.get("/api/auth")
 def api_auth(req: Request):
+    import ipaddress
+    from ..app import client_ip
+
     mgr: auth_mod.AuthManager = req.app.state.auth
-    return {"enabled": mgr.enabled, "setup": mgr.uninitialized}
+    settings = req.app.state.settings
+    cip = client_ip(req, settings)
+    is_loopback = False
+    try:
+        is_loopback = ipaddress.ip_address((cip or "").strip().split("%")[0]).is_loopback
+    except ValueError:
+        is_loopback = False
+    can_skip = bool(mgr.uninitialized and (is_loopback or settings.allow_skip_setup))
+    return {"enabled": mgr.enabled, "setup": mgr.uninitialized, "can_skip": can_skip}
 
 
 @router.post("/api/setup")

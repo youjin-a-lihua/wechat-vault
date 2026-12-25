@@ -402,7 +402,9 @@ def _parse_html(path: Path) -> tuple[list[dict[str, Any]], str | None]:
     return _parse_txt_text(cleaned)
 
 
-def parse_export_file(path: Path, *, tz_offset: float = 8.0) -> dict[str, Any]:
+def parse_export_file(
+    path: Path, *, tz_offset: float = 8.0, acct_key: str = "default"
+) -> dict[str, Any]:
     """Parse CSV/JSON/HTML/TXT export into normalized conversation & messages."""
     ext = path.suffix.lower()
     title_hint: str | None = None
@@ -427,6 +429,7 @@ def parse_export_file(path: Path, *, tz_offset: float = 8.0) -> dict[str, Any]:
         rows, title_hint = _parse_txt_text(text)
 
     conv_key = path.stem
+    uid_prefix = "" if acct_key in ("", "default") else f"{acct_key}:"
     msgs = []
     for i, r in enumerate(rows):
         content = str(r.get("content") or "").replace("\r\n", "\n").strip()
@@ -436,12 +439,12 @@ def parse_export_file(path: Path, *, tz_offset: float = 8.0) -> dict[str, Any]:
         mtype = _infer_type(content, r.get("type"))
         raw_id = str(r.get("msg_id") or "").strip()
         if raw_id:
-            msg_uid = f"{fmt}:{conv_key}:{raw_id}"
+            msg_uid = f"{uid_prefix}{fmt}:{conv_key}:{raw_id}"
         else:
             h = hashlib.sha1(
-                f"{fmt}|{conv_key}|{i}|{ts}|{content[:200]}".encode("utf-8", "ignore")
+                f"{uid_prefix}{fmt}|{conv_key}|{i}|{ts}|{content[:200]}".encode("utf-8", "ignore")
             ).hexdigest()[:12]
-            msg_uid = f"{fmt}-{h}"
+            msg_uid = f"{uid_prefix}{fmt}-{h}"
         msgs.append(
             {
                 "msg_uid": msg_uid,
@@ -560,6 +563,7 @@ def scan_inbox(
     added_msgs = 0
     imported_files = 0
     skipped_files = 0
+    failed_files: list[str] = []
     now = int(time.time())
 
     for p in files:
@@ -574,18 +578,19 @@ def scan_inbox(
             continue
 
         try:
-            conv = parse_export_file(p, tz_offset=tz_offset)
-        except Exception as exc:
-            log.warning("Failed parsing %s: %s", p.name, exc)
-            continue
-
-        _resolve_local_media(conv["messages"], p.parent, media_dir)
-
-        try:
             rel_p = p.resolve().relative_to(root_res)
             acct_key = rel_p.parts[0] if len(rel_p.parts) >= 2 else "default"
         except ValueError:
             acct_key = "default"
+
+        try:
+            conv = parse_export_file(p, tz_offset=tz_offset, acct_key=acct_key)
+        except Exception as exc:
+            log.warning("Failed parsing %s: %s", p.name, exc)
+            failed_files.append(f"{p.name}: {exc}")
+            continue
+
+        _resolve_local_media(conv["messages"], p.parent, media_dir)
 
         with store.write_conn() as conn:
             acct_id = store.ensure_account(conn, acct_key)
@@ -642,9 +647,13 @@ def scan_inbox(
     store.set_sync_state("inbox_files", new_hashes)
     if added_msgs:
         store.invalidate_caches()
-    return {
+    out: dict[str, Any] = {
         "scanned": len(files),
         "imported_files": imported_files,
         "skipped_files": skipped_files,
+        "failed_files": len(failed_files),
         "added": added_msgs,
     }
+    if failed_files:
+        out["errors"] = failed_files
+    return out

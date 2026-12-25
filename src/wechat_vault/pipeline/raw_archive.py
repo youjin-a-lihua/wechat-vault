@@ -45,76 +45,105 @@ def _sha256_file(path: Path) -> str:
 def ingest_raw(
     source: Path, dest: Path, store: VaultStore, *, tz_offset: float = 8.0
 ) -> dict[str, Any]:
-    """Archive raw WeChat backup packages into dated snapshot generations."""
-    if not source.is_dir():
-        return {"moved": 0, "skip_dup": 0}
-
+    """Archive raw WeChat backup packages into dated snapshot generations with crash recovery."""
     dest.mkdir(parents=True, exist_ok=True)
     tz = dt.timezone(dt.timedelta(hours=tz_offset))
     day = dt.datetime.now(tz).strftime("%Y-%m-%d")
     gen_dir = dest / day
 
     with store.read_conn() as conn:
-        known_sha = {
-            r[0] for r in conn.execute("SELECT sha256 FROM raw_archives")
-        }
-        known_sizes = {
-            int(r[0]) for r in conn.execute("SELECT size FROM raw_archives")
-        }
+        known_sha = {r[0] for r in conn.execute("SELECT sha256 FROM raw_archives")}
+        known_rel = {r[0] for r in conn.execute("SELECT rel_path FROM raw_archives")}
 
     moved = 0
     skip_dup = 0
+    reconciled = 0
     total_bytes = 0
-    added_rows: list[tuple] = []
+    errors: list[str] = []
+    index_dirty = False
     now = int(time.time())
 
-    dest_res = dest.resolve()
-    for root, dirs, fns in os.walk(source, followlinks=False):
-        root_res = Path(root).resolve()
-        if root_res == dest_res or dest_res in root_res.parents:
-            dirs[:] = []
-            continue
-        for fn in sorted(fns):
-            p = Path(root) / fn
-            if not _is_raw_candidate(p):
-                continue
-            try:
-                st = p.stat()
-            except OSError:
-                continue
-            orig_size = int(st.st_size)
-            orig_mtime = float(st.st_mtime)  # Capture BEFORE moving
-
-            fhash = _sha256_file(p)
-            if orig_size in known_sizes and fhash in known_sha:
-                skip_dup += 1
-                continue
-            if fhash in known_sha:
-                skip_dup += 1
-                continue
-
-            gen_dir.mkdir(parents=True, exist_ok=True)
-            target = gen_dir / p.name
-            if target.exists():
-                target = gen_dir / f"{p.stem}_{fhash[:8]}{p.suffix}"
-            shutil.move(str(p), str(target))
-            rel = target.relative_to(dest).as_posix()
-            added_rows.append(
-                (day, rel, p.name, fhash, orig_size, orig_mtime, now)
-            )
-            known_sha.add(fhash)
-            known_sizes.add(orig_size)
-            moved += 1
-            total_bytes += orig_size
-
-    if added_rows:
+    def _insert_row(row: tuple[Any, ...]) -> None:
         with store.write_conn() as conn:
-            conn.executemany(
+            conn.execute(
                 "INSERT OR IGNORE INTO raw_archives("
                 "generation, rel_path, orig_name, sha256, size, mtime, archived_at"
                 ") VALUES (?,?,?,?,?,?,?)",
-                added_rows,
+                row,
             )
+
+    dest_res = dest.resolve()
+    if source.is_dir():
+        for root, dirs, fns in os.walk(source, followlinks=False):
+            root_res = Path(root).resolve()
+            if root_res == dest_res or dest_res in root_res.parents:
+                dirs[:] = []
+                continue
+            for fn in sorted(fns):
+                p = Path(root) / fn
+                if not _is_raw_candidate(p):
+                    continue
+                try:
+                    st = p.stat()
+                    orig_size = int(st.st_size)
+                    orig_mtime = float(st.st_mtime)  # Capture BEFORE moving
+                    fhash = _sha256_file(p)
+                except OSError as exc:
+                    errors.append(f"{p.name}: {exc}")
+                    log.warning("Raw archive stat/hash failed for %s: %s", p.name, exc)
+                    continue
+
+                if fhash in known_sha:
+                    skip_dup += 1
+                    continue
+
+                try:
+                    gen_dir.mkdir(parents=True, exist_ok=True)
+                    target = gen_dir / p.name
+                    if target.exists():
+                        target = gen_dir / f"{p.stem}_{fhash[:8]}{p.suffix}"
+                    shutil.move(str(p), str(target))
+                    rel = target.relative_to(dest).as_posix()
+                    _insert_row((day, rel, p.name, fhash, orig_size, orig_mtime, now))
+                    known_sha.add(fhash)
+                    known_rel.add(rel)
+                    moved += 1
+                    total_bytes += orig_size
+                    index_dirty = True
+                except Exception as exc:
+                    errors.append(f"{p.name}: {exc}")
+                    log.warning("Raw archive move/index failed for %s: %s", p.name, exc)
+
+    # Reconcile any published files already inside dest that are missing from DB
+    for root, _dirs, fns in os.walk(dest, followlinks=False):
+        root_res = Path(root).resolve()
+        for fn in sorted(fns):
+            if fn == "archive-index.json" or fn.startswith((".", "~$")) or fn.endswith(".tmp"):
+                continue
+            dp = Path(root) / fn
+            if not dp.is_file() or dp.is_symlink():
+                continue
+            rel = dp.relative_to(dest).as_posix()
+            if rel in known_rel:
+                continue
+            try:
+                st = dp.stat()
+                fhash = _sha256_file(dp)
+                if fhash in known_sha:
+                    continue
+                gen = dp.parent.name if root_res != dest_res else day
+                _insert_row((gen, rel, dp.name, fhash, int(st.st_size), float(st.st_mtime), now))
+                known_sha.add(fhash)
+                known_rel.add(rel)
+                reconciled += 1
+                index_dirty = True
+            except Exception as exc:
+                errors.append(f"reconcile:{rel}: {exc}")
+                log.warning("Raw archive reconcile failed for %s: %s", rel, exc)
+
+    idx_path = dest / "archive-index.json"
+    if index_dirty or (known_rel and not idx_path.is_file()):
+        with store.read_conn() as conn:
             all_files = [
                 dict(r)
                 for r in conn.execute(
@@ -123,7 +152,7 @@ def ingest_raw(
                 )
             ]
         atomic_write_json(
-            dest / "archive-index.json",
+            idx_path,
             {
                 "version": "2.0",
                 "updated_at": dt.datetime.now(tz).isoformat(),
@@ -131,7 +160,16 @@ def ingest_raw(
             },
         )
 
-    return {"moved": moved, "skip_dup": skip_dup, "bytes": total_bytes, "generation": day}
+    out: dict[str, Any] = {
+        "moved": moved,
+        "skip_dup": skip_dup,
+        "reconciled": reconciled,
+        "bytes": total_bytes,
+        "generation": day,
+    }
+    if errors:
+        out["errors"] = errors
+    return out
 
 
 COLD_MARKER = ".wv-cold-backup.json"
@@ -254,8 +292,13 @@ def backup_cold(store: VaultStore, settings: Settings) -> dict[str, Any]:
     db_dst = settings.cold_dir / settings.db_path.name
     store.online_backup(db_dst)
     mirror_stats = _mirror_tree(settings.data_dir, settings.cold_dir, db_name=settings.db_path.name)
-    return {
+    out: dict[str, Any] = {
         "db_snapshot": str(db_dst),
         "db_bytes": db_dst.stat().st_size if db_dst.is_file() else 0,
         "mirror": mirror_stats,
+        "errors": int(mirror_stats.get("errors", 0) or 0),
     }
+    if out["errors"] > 0:
+        out["partial"] = True
+        out["error"] = f"冷备镜像有 {out['errors']} 个文件复制/删除失败"
+    return out

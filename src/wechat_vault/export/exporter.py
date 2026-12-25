@@ -326,16 +326,26 @@ def _media_html(
     inline_media: bool,
     media_dir: Path | None,
     rel_prefix: str = "",
+    offline_only: bool = False,
+    missing_counter: list[int] | None = None,
 ) -> str:
     rel = safe_media_url(m.get("media_path") or "")
     if not rel:
         return ""
+    if offline_only and rel.startswith(("http://", "https://")):
+        if missing_counter is not None:
+            missing_counter[0] += 1
+        return '<span class="media-missing">[外部媒体未离线打包]</span>'
     t = m.get("type")
     src = rel
     if rel_prefix and rel.startswith("/media/"):
         norm_rel = posixpath.normpath(rel[len("/media/") :])
         if norm_rel.startswith("..") or norm_rel.startswith("/"):
             return ""
+        if offline_only and _resolve_media_file(rel, media_dir) is None:
+            if missing_counter is not None:
+                missing_counter[0] += 1
+            return '<span class="media-missing">[本地媒体缺失]</span>'
         src = rel_prefix + norm_rel
     elif rel.startswith("/media/"):
         norm_rel = posixpath.normpath(rel[len("/media/") :])
@@ -381,6 +391,8 @@ def _render_conv_doc(
     tz_offset: float,
     rel_prefix: str = "",
     back_link: str = "",
+    offline_only: bool = False,
+    missing_counter: list[int] | None = None,
 ) -> str:
     title = c.get("title") or c.get("username") or "会话"
     acct = c.get("account") or "default"
@@ -418,7 +430,12 @@ def _render_conv_doc(
         mine = bool(m.get("is_self"))
         sender = "我" if mine else (m.get("sender") or "对方")
         media_tag = _media_html(
-            m, inline_media=inline_media, media_dir=media_dir, rel_prefix=rel_prefix
+            m,
+            inline_media=inline_media,
+            media_dir=media_dir,
+            rel_prefix=rel_prefix,
+            offline_only=offline_only,
+            missing_counter=missing_counter,
         )
         content = (m.get("content") or "").strip()
         if t == "text" or not media_tag:
@@ -485,6 +502,7 @@ def build_offline_zip(
     copied_media: set[str] = set()
     index_rows: list[str] = []
     used_names: set[str] = set()
+    missing_counter = [0]
 
     media_root = media_dir.resolve() if media_dir else None
     try:
@@ -514,6 +532,8 @@ def build_offline_zip(
                         tz_offset=tz_offset,
                         rel_prefix="../media/",
                         back_link="../index.html",
+                        offline_only=True,
+                        missing_counter=missing_counter,
                     )
                     + f"<script>{_JS}</script></body></html>"
                 )
@@ -559,7 +579,7 @@ a:hover{{text-decoration:underline}}
 <h1>微信聊天记录离线归档包</h1>
 <table><thead><tr><th>账号</th><th>会话</th><th>消息数</th><th>最后消息</th></tr></thead>
 <tbody>{''.join(index_rows)}</tbody></table>
-<div class="ft">共 {len(index_rows)} 个会话 · 包含 {len(copied_media)} 个本地媒体文件</div>
+<div class="ft">共 {len(index_rows)} 个会话 · 包含 {len(copied_media)} 个本地媒体文件{f' · 未打包/缺失媒体 {missing_counter[0]} 处' if missing_counter[0] else ''}</div>
 </div></body></html>"""
             zf.writestr("index.html", idx_html.encode("utf-8"))
     except BaseException:

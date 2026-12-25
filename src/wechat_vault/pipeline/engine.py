@@ -75,6 +75,14 @@ class VaultEngine:
     async def start(self) -> None:
         self.bus.bind_loop(asyncio.get_running_loop())
         self._stop_event.clear()
+        now = int(time.time())
+        with self.store.write_conn() as conn:
+            conn.execute(
+                "UPDATE jobs SET status='failed', phase='interrupted', "
+                "message='因服务重启而中断', error='interrupted_by_restart', finished_at=? "
+                "WHERE status='running'",
+                (now,),
+            )
         if self.settings.autosync_enabled:
             self._tasks.append(asyncio.create_task(self._wechat_watcher_loop()))
             self._tasks.append(asyncio.create_task(self._inbox_watcher_loop()))
@@ -188,18 +196,63 @@ class VaultEngine:
 
                     try:
                         res = await asyncio.to_thread(fn, _cb)
+                        status = "done"
+                        phase = "done"
+                        msg = "Completed"
+                        err_txt = ""
+                        if isinstance(res, dict):
+                            if res.get("skipped") and not res.get("db_snapshot") and not res.get("sync"):
+                                status = "skipped"
+                                phase = "skipped"
+                                msg = str(res["skipped"])
+                            else:
+                                errs: list[str] = []
+                                if res.get("error"):
+                                    errs.append(str(res["error"]))
+                                if isinstance(res.get("sync"), dict) and res["sync"].get("error"):
+                                    errs.append(str(res["sync"]["error"]))
+                                if isinstance(res.get("media"), dict) and res["media"].get("error"):
+                                    errs.append(str(res["media"]["error"]))
+                                if isinstance(res.get("raw"), dict) and res["raw"].get("errors"):
+                                    errs.append(f"raw archive errors: {len(res['raw']['errors'])}")
+                                if isinstance(res.get("inbox"), dict) and res["inbox"].get("errors"):
+                                    errs.append(f"inbox errors: {len(res['inbox']['errors'])}")
+                                mirror_err = int((res.get("mirror") or {}).get("errors", 0) or 0)
+                                if res.get("partial") or mirror_err > 0:
+                                    if not errs and mirror_err > 0:
+                                        errs.append(f"冷备镜像有 {mirror_err} 个文件失败")
+                                if errs:
+                                    status = "partial"
+                                    phase = "partial"
+                                    err_txt = "; ".join(errs)
+                                    msg = err_txt[:240]
                         self._upsert_job(
                             job_id,
                             kind,
-                            "done",
-                            phase="done",
+                            status,
+                            phase=phase,
                             progress=100,
-                            message="Completed",
+                            message=msg,
                             result=res,
+                            error=err_txt,
                             started_at=started,
                             finished_at=int(time.time()),
                         )
-                        self.bus.publish("data_updated", {"kind": kind, "job_id": job_id})
+                        if status in ("done", "partial"):
+                            self.bus.publish("data_updated", {"kind": kind, "job_id": job_id})
+                    except asyncio.CancelledError:
+                        self._upsert_job(
+                            job_id,
+                            kind,
+                            "failed",
+                            phase="interrupted",
+                            progress=100,
+                            message="因服务停止而中断",
+                            error="interrupted_by_shutdown",
+                            started_at=started,
+                            finished_at=int(time.time()),
+                        )
+                        raise
                     except Exception as exc:
                         log.exception("Job %s (%s) failed", job_id, kind)
                         self._upsert_job(
@@ -238,7 +291,7 @@ class VaultEngine:
         sync_res = sync_all_accounts(
             self.settings, self.store, force_decrypt=force, progress_cb=progress_cb
         )
-        msgs_inserted = int(sync_res.get("messages_inserted", 0) or 0)
+        msgs_inserted = int(sync_res.get("inserted", 0) or 0)
         try:
             last_media_ts = int(self.store.get_sync_state("last_media_sync_ts", "0") or 0)
         except ValueError:

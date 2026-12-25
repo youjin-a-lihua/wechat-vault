@@ -113,11 +113,18 @@ def decrypt_changed_dbs(
     skipped = 0
     failed = 0
     total = 0
+    discovered = 0
+    missing_keys = 0
+    missing_required: list[str] = []
 
     for src in sorted(db_dir.rglob("*.db")):
+        discovered += 1
         rel = src.relative_to(db_dir).as_posix()
         ent = keys.get(rel)
         if not ent and not passphrase_hex:
+            missing_keys += 1
+            if rel.startswith(("session/", "contact/", "message/message_")):
+                missing_required.append(rel)
             continue
         total += 1
         dst = plain_out / rel
@@ -166,6 +173,9 @@ def decrypt_changed_dbs(
 
     store.set_sync_state(scope, new_fp)
     return {
+        "discovered": discovered,
+        "missing_keys": missing_keys,
+        "missing_required": missing_required,
         "total": total,
         "decrypted": decrypted,
         "skipped": skipped,
@@ -758,6 +768,10 @@ def sync_all_accounts(
                 continue
             if dec_res["failed"] > 0:
                 errors.append(f"{wxid}: {dec_res['failed']} DB decryption(s) failed")
+            if dec_res.get("missing_required"):
+                errors.append(
+                    f"{wxid}: missing key for {', '.join(dec_res['missing_required'][:4])}"
+                )
             sync_res = sync_account(
                 acct["dir"],
                 plain_dir,
@@ -765,6 +779,8 @@ def sync_all_accounts(
                 tz_offset=settings.tz_offset,
                 progress_cb=progress_cb,
             )
+            if sync_res.get("error"):
+                errors.append(f"{wxid}: {sync_res['error']}")
             total_inserted += int(sync_res.get("inserted", 0))
             results.append({"wxid": wxid, "decrypt": dec_res, "sync": sync_res})
         except Exception as exc:

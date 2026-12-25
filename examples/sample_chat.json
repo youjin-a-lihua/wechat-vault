@@ -1,0 +1,18 @@
+[
+  {
+    "msg_id": "demo-1",
+    "ts": "2026-01-15 09:30:00",
+    "sender": "示例好友",
+    "is_self": false,
+    "type": "text",
+    "content": "这是一条用于验证 WeChat Vault 导入流程的示例消息。"
+  },
+  {
+    "msg_id": "demo-2",
+    "ts": "2026-01-15 09:31:12",
+    "sender": "我",
+    "is_self": true,
+    "type": "text",
+    "content": "收到！导入后可在左侧打开会话、全局搜索或导出离线 ZIP。"
+  }
+]
