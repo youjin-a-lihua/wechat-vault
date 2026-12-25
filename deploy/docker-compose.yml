@@ -40,13 +40,19 @@ services:
       - WV_AUTOSYNC=${WV_AUTOSYNC:-1}
       - WV_AUTOSYNC_POLL=${WV_AUTOSYNC_POLL:-30}
       - WV_AUTOSYNC_STABLE=${WV_AUTOSYNC_STABLE:-15}
+      - WV_INBOX_POLL=${WV_INBOX_POLL:-60}
+      - WV_ALLOW_SKIP_SETUP=${WV_ALLOW_SKIP_SETUP:-0}
       - WV_BACKUP_HOUR=${WV_BACKUP_HOUR:-3}
       - WV_SYNC_COLD=${WV_SYNC_COLD:-1}
       - WV_ARCHIVE_RAW=${WV_ARCHIVE_RAW:-1}
       - WV_COLD_DIR=${WV_COLD_DIR:+/data-cold}
       - WV_WECHAT_FILES=/config/xwechat_files
+      - WV_FFMPEG_TIMEOUT=${WV_FFMPEG_TIMEOUT:-90}
       - WV_KASMVNC_PORT=${WV_KASMVNC_PORT:-13000}
+      - WV_KASMVNC_HTTPS_PORT=${WV_KASMVNC_HTTPS_PORT:-13001}
       - WV_LOG_LEVEL=${WV_LOG_LEVEL:-INFO}
+      - WV_LOG_MAX_MB=${WV_LOG_MAX_MB:-20}
+      - WV_LOG_KEEP=${WV_LOG_KEEP:-3}
     volumes:
       - ${WV_DATA_DIR:?Please set WV_DATA_DIR in deploy/.env}:/data
       - ${WV_COLD_DIR:-${WV_DATA_DIR}/.cold-unused}:/data-cold
@@ -66,7 +72,10 @@ services:
     image: wechat-vault-desktop:v2
     container_name: ${WV_DESKTOP_CONTAINER_NAME:-wechat-vault-desktop}
     restart: unless-stopped
-    network_mode: host
+    network_mode: bridge
+    ports:
+      - "${WV_BIND_IP:?Please set WV_BIND_IP in deploy/.env}:${WV_KASMVNC_PORT:-13000}:3000"
+      - "${WV_BIND_IP:?Please set WV_BIND_IP in deploy/.env}:${WV_KASMVNC_HTTPS_PORT:-13001}:3001"
     logging:
       driver: json-file
       options:
@@ -76,10 +85,8 @@ services:
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1001}
       - TZ=Asia/Shanghai
-      - CUSTOM_PORT=${WV_KASMVNC_PORT:-13000}
-      - CUSTOM_HTTPS_PORT=${WV_KASMVNC_HTTPS_PORT:-13001}
       - CUSTOM_USER=${WV_DESKTOP_USER:-vault}
-      # KasmVNC Basic Auth password; leave WV_PASSWORD empty for passwordless LAN access
+      # KasmVNC Basic Auth password; empty disables auth (requires patched init-nginx)
       - PASSWORD=${WV_PASSWORD:-}
       - DISABLE_IPV6=1
     volumes:

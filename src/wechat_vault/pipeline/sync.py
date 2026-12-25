@@ -75,8 +75,10 @@ def compute_db_fingerprint(wechat_files: Path) -> str:
     parts: list[str] = []
     patterns = (
         "message/message_*.db*",
+        "message/media_*.db*",
         "session/session.db*",
         "contact/contact.db*",
+        "head_image/*.db*",
     )
     for acct in accounts:
         db_dir = acct["dir"] / "db_storage"
@@ -125,7 +127,16 @@ def decrypt_changed_dbs(
             failed += 1
             continue
 
-        sig = [int(st.st_size), int(st.st_mtime_ns)]
+        wal_path = src.with_name(src.name + "-wal")
+        wal_sz, wal_mt = 0, 0
+        if wal_path.is_file():
+            try:
+                wst = wal_path.stat()
+                wal_sz, wal_mt = int(wst.st_size), int(wst.st_mtime_ns)
+            except OSError:
+                pass
+
+        sig = [int(st.st_size), int(st.st_mtime_ns), wal_sz, wal_mt]
         if not force and prev_fp.get(rel) == sig and dst.is_file() and dst.stat().st_size >= 4096:
             skipped += 1
             continue
@@ -143,9 +154,14 @@ def decrypt_changed_dbs(
             new_fp[rel] = sig
         else:
             failed += 1
-            if rel.startswith("session"):
+            new_fp.pop(rel, None)
+            try:
+                dst.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if rel.startswith(("session", "contact", "message/message_")):
                 log.error(
-                    "Failed to decrypt session.db (%s); key may have rotated", rel
+                    "Failed to decrypt %s; removed stale plaintext copy (key may have rotated)", rel
                 )
 
     store.set_sync_state(scope, new_fp)
@@ -714,38 +730,54 @@ def sync_all_accounts(
     if not accounts:
         return {"accounts": [], "inserted": 0, "skipped": "no wechat accounts found"}
 
-    keys, passphrase_hex, key_err = load_key_material(settings.keys_dir)
-    if key_err:
-        return {"accounts": [], "inserted": 0, "error": key_err}
-
     results: list[dict[str, Any]] = []
+    errors: list[str] = []
     total_inserted = 0
 
     for acct in accounts:
         wxid = acct["wxid"]
-        plain_dir = resolve_plain_dir(settings, acct["dir"])
-        dec_res = decrypt_changed_dbs(
-            acct["dir"],
-            plain_dir,
-            keys,
-            passphrase_hex,
-            store,
-            force=force_decrypt,
-        )
-        sync_res = sync_account(
-            acct["dir"],
-            plain_dir,
-            store,
-            tz_offset=settings.tz_offset,
-            progress_cb=progress_cb,
-        )
-        total_inserted += int(sync_res.get("inserted", 0))
-        results.append({"wxid": wxid, "decrypt": dec_res, "sync": sync_res})
+        try:
+            keys, passphrase_hex, key_err = load_key_material(settings.keys_dir, wxid=wxid)
+            if key_err:
+                errors.append(f"{wxid}: {key_err}")
+                results.append({"wxid": wxid, "error": key_err})
+                continue
+            plain_dir = resolve_plain_dir(settings, acct["dir"])
+            dec_res = decrypt_changed_dbs(
+                acct["dir"],
+                plain_dir,
+                keys,
+                passphrase_hex,
+                store,
+                force=force_decrypt,
+            )
+            if dec_res["failed"] > 0 and dec_res["decrypted"] == 0 and dec_res["skipped"] == 0:
+                msg = f"All {dec_res['failed']} database decryptions failed"
+                errors.append(f"{wxid}: {msg}")
+                results.append({"wxid": wxid, "decrypt": dec_res, "error": msg})
+                continue
+            if dec_res["failed"] > 0:
+                errors.append(f"{wxid}: {dec_res['failed']} DB decryption(s) failed")
+            sync_res = sync_account(
+                acct["dir"],
+                plain_dir,
+                store,
+                tz_offset=settings.tz_offset,
+                progress_cb=progress_cb,
+            )
+            total_inserted += int(sync_res.get("inserted", 0))
+            results.append({"wxid": wxid, "decrypt": dec_res, "sync": sync_res})
+        except Exception as exc:
+            log.exception("sync_all_accounts error for %s", wxid)
+            errors.append(f"{wxid}: {exc}")
+            results.append({"wxid": wxid, "error": str(exc)})
 
-    summary = {
+    summary: dict[str, Any] = {
         "accounts": results,
         "inserted": total_inserted,
         "synced_at": int(time.time()),
     }
+    if errors:
+        summary["error"] = "; ".join(errors)
     store.set_sync_state("last_sync_summary", summary)
     return summary

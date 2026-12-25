@@ -137,6 +137,8 @@ def _parse_time(value: Any, tz_offset: float) -> tuple[int | None, str | None]:
             continue
     try:
         parsed = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=tz)
         return int(parsed.timestamp()), raw
     except Exception:
         return None, raw
@@ -222,7 +224,8 @@ def _parse_csv(path: Path) -> list[dict[str, Any]]:
             continue
     if text is None:
         raise ValueError(f"Cannot decode CSV: {path}")
-    reader = csv.DictReader(text.splitlines())
+    import io
+    reader = csv.DictReader(io.StringIO(text, newline=""))
     if not reader.fieldnames:
         return []
     prio_map = {
@@ -542,6 +545,13 @@ def scan_inbox(
             if fn.startswith((".", "~$", "_")):
                 continue
             p = Path(r_str) / fn
+            try:
+                p.resolve().relative_to(root_res)
+                if p.stat().st_size > 100 * 1024 * 1024:
+                    log.warning("Skipping oversized export file (>100MB): %s", p.name)
+                    continue
+            except (ValueError, OSError):
+                continue
             if p.suffix.lower() in SUPPORTED_EXT and looks_like_chat_export(p):
                 files.append(p)
 
@@ -579,10 +589,9 @@ def scan_inbox(
 
         with store.write_conn() as conn:
             acct_id = store.ensure_account(conn, acct_key)
-            # Reuse existing synced conversation if title matches
             existing_conv = conn.execute(
-                "SELECT id FROM conversations WHERE account_id=? AND (username=? OR title=?) LIMIT 1",
-                (acct_id, conv["username"], conv["title"]),
+                "SELECT id FROM conversations WHERE account_id=? AND username=? LIMIT 1",
+                (acct_id, conv["username"]),
             ).fetchone()
             if existing_conv:
                 conv_id = int(existing_conv["id"])

@@ -73,9 +73,9 @@ def atomic_write_json(
 
 
 def mask_secret(secret: str) -> str:
-    """Return masked secret showing only first 6 characters and total length."""
+    """Return masked secret showing only total length (zero plaintext prefix leak)."""
     s = secret or ""
-    return f"{s[:6]}...(len={len(s)})"
+    return f"***(len={len(s)})"
 
 
 def redact_hex(text: str) -> str:

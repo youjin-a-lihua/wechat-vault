@@ -700,41 +700,105 @@ def sync_files(
     return {"indexed": len(index), "linked": linked}
 
 
-def validate_public_http_url(url: str) -> str:
-    """Validate URL is public http/https and resolves strictly to global (non-private/non-loopback) IPs."""
+def resolve_public_http_url(url: str) -> tuple[str, str]:
+    """Validate URL is public http/https and return `(clean_url, pinned_ip)`."""
     try:
         parsed = urllib.parse.urlparse((url or "").strip())
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
     except ValueError:
-        return ""
+        return "", ""
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        return ""
+        return "", ""
     host = (parsed.hostname or "").strip()
     if not host or host.lower() == "localhost":
-        return ""
+        return "", ""
 
     try:
-        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+        infos = socket.getaddrinfo(host, port)
     except OSError:
-        return ""
+        return "", ""
     if not infos:
-        return ""
+        return "", ""
+    pinned_ip = ""
     for info in infos:
         ip_str = info[4][0].split("%")[0]
         try:
             ip = ipaddress.ip_address(ip_str)
         except ValueError:
-            return ""
+            return "", ""
         if not ip.is_global or ip.is_multicast:
-            return ""
-    return url.strip()
+            return "", ""
+        if not pinned_ip:
+            pinned_ip = ip_str
+    return url.strip(), pinned_ip
 
 
-class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        abs_url = urllib.parse.urljoin(req.full_url, newurl)
-        if not validate_public_http_url(abs_url):
-            raise urllib.error.URLError("Blocked redirect to non-public target")
-        return super().redirect_request(req, fp, code, msg, headers, abs_url)
+def validate_public_http_url(url: str) -> str:
+    """Validate URL is public http/https and resolves strictly to global non-multicast IPs."""
+    clean_url, _ip = resolve_public_http_url(url)
+    return clean_url
+
+
+def _build_pinned_opener():
+    import http.client
+    import ssl
+
+    class _PinnedHTTPConn(http.client.HTTPConnection):
+        def __init__(self, host, port=None, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, pinned_ip=None, **kw):
+            super().__init__(host, port=port, timeout=timeout, **kw)
+            self._pinned_ip = pinned_ip
+
+        def connect(self):
+            target = self._pinned_ip or self.host
+            self.sock = socket.create_connection((target, self.port), self.timeout, self.source_address)
+            if self._tunnel_host:
+                self._tunnel()
+
+    class _PinnedHTTPSConn(http.client.HTTPSConnection):
+        def __init__(self, host, port=None, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, context=None, pinned_ip=None, **kw):
+            super().__init__(host, port=port, timeout=timeout, context=context, **kw)
+            self._pinned_ip = pinned_ip
+            self._sni_host = host
+
+        def connect(self):
+            target = self._pinned_ip or self.host
+            raw_sock = socket.create_connection((target, self.port), self.timeout, self.source_address)
+            ctx = self._context or ssl.create_default_context()
+            self.sock = ctx.wrap_socket(raw_sock, server_hostname=self._sni_host)
+
+    class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            clean_u, pinned_ip = resolve_public_http_url(req.full_url)
+            if not clean_u or not pinned_ip:
+                raise urllib.error.URLError("Blocked non-public target")
+            return self.do_open(
+                lambda host, **kw: _PinnedHTTPConn(host, pinned_ip=pinned_ip, **kw),
+                req,
+            )
+
+    class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            clean_u, pinned_ip = resolve_public_http_url(req.full_url)
+            if not clean_u or not pinned_ip:
+                raise urllib.error.URLError("Blocked non-public target")
+            return self.do_open(
+                lambda host, **kw: _PinnedHTTPSConn(host, pinned_ip=pinned_ip, **kw),
+                req,
+            )
+
+    class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            abs_url = urllib.parse.urljoin(req.full_url, newurl)
+            if not validate_public_http_url(abs_url):
+                raise urllib.error.URLError("Blocked redirect to non-public target")
+            return super().redirect_request(req, fp, code, msg, headers, abs_url)
+
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        _PinnedHTTPHandler,
+        _PinnedHTTPSHandler,
+        _SafeRedirectHandler,
+    )
 
 
 def sync_emojis(
@@ -783,7 +847,7 @@ def sync_emojis(
         if len(to_fetch) >= max_download:
             break
 
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SafeRedirectHandler)
+    opener = _build_pinned_opener()
     downloaded = 0
 
     def _fetch_one(md5_val: str) -> tuple[str, str | None]:
@@ -897,7 +961,8 @@ def sync_avatars(
         try:
             import json
 
-            existing_idx = json.loads(idx_path.read_text(encoding="utf-8"))
+            loaded_idx = json.loads(idx_path.read_text(encoding="utf-8"))
+            existing_idx = loaded_idx if isinstance(loaded_idx, dict) else {}
         except Exception:
             existing_idx = {}
 
@@ -950,7 +1015,7 @@ def sync_avatars(
 
     fetched_urls = 0
     if to_fetch:
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SafeRedirectHandler)
+        opener = _build_pinned_opener()
 
         def _fetch_av(item: tuple[str, str]) -> tuple[str, str | None]:
             uname, url = item

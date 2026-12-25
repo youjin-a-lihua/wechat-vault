@@ -9,6 +9,15 @@ tests/
 deploy/.env
 local_keys/
 keymate_out/
+wx_backup/
+plain_dbs/
+inbox/
+raw-snapshots/
+wechat-home/
+logs/
+all_keys.json
+passphrase.json
+auth.json
 store/
 data/
 media/

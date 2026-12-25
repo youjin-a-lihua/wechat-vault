@@ -8,6 +8,7 @@ import datetime as dt
 import html
 import io
 import logging
+import posixpath
 import tempfile
 import zipfile
 from pathlib import Path
@@ -94,13 +95,24 @@ document.addEventListener('click', e => {
 """
 
 
+_WIN_RESERVED = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+_BIDI_CHARS = set("\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
 def safe_filename(name: str, limit: int = 60) -> str:
     bad_chars = set('<>:"/\\|?*')
     cleaned = "".join(
-        "_" if (c in bad_chars or ord(c) < 32) else c
+        "_" if (c in bad_chars or c in _BIDI_CHARS or ord(c) < 32) else c
         for c in str(name or "session")
     )
     cleaned = cleaned[:limit].strip().strip(".") or "session"
+    stem_up = cleaned.split(".")[0].upper()
+    if stem_up in _WIN_RESERVED:
+        cleaned = f"_{cleaned}"
     return cleaned
 
 
@@ -235,13 +247,15 @@ def stream_csv(
         buf = io.StringIO(newline="")
         writer = csv.writer(buf)
         for m in c.get("messages", []):
+            raw_tp = str(m.get("type") or "text").strip().lower()
+            tp_label = TYPE_LABEL.get(raw_tp) or _csv_cell(raw_tp)
             row = [
                 _fmt_time(m.get("ts"), tz_offset),
                 _csv_cell(m.get("sender") or ""),
                 "是" if m.get("is_self") else "否",
-                TYPE_LABEL.get(m.get("type") or "text", m.get("type") or ""),
+                _csv_cell(tp_label),
                 _csv_cell(m.get("content") or ""),
-                m.get("media_path") or "",
+                _csv_cell(m.get("media_path") or ""),
             ]
             if multi:
                 writer.writerow([_csv_cell(acct), _csv_cell(title), *row])
@@ -319,7 +333,15 @@ def _media_html(
     t = m.get("type")
     src = rel
     if rel_prefix and rel.startswith("/media/"):
-        src = rel_prefix + rel[len("/media/") :]
+        norm_rel = posixpath.normpath(rel[len("/media/") :])
+        if norm_rel.startswith("..") or norm_rel.startswith("/"):
+            return ""
+        src = rel_prefix + norm_rel
+    elif rel.startswith("/media/"):
+        norm_rel = posixpath.normpath(rel[len("/media/") :])
+        if norm_rel.startswith("..") or norm_rel.startswith("/"):
+            return ""
+        src = "/media/" + norm_rel
 
     if inline_media and media_dir and t == "image":
         fp = _resolve_media_file(rel, media_dir)
@@ -333,8 +355,9 @@ def _media_html(
             }.get(fp.suffix.lower())
             if mime:
                 try:
-                    b64 = base64.b64encode(fp.read_bytes()).decode("ascii")
-                    src = f"data:{mime};base64,{b64}"
+                    if fp.stat().st_size <= 10 * 1024 * 1024:
+                        b64 = base64.b64encode(fp.read_bytes()).decode("ascii")
+                        src = f"data:{mime};base64,{b64}"
                 except OSError as exc:
                     log.debug("Inline image failed (%s): %s", fp, exc)
 
@@ -461,7 +484,7 @@ def build_offline_zip(
     zip_path = Path(tmp_zip)
     copied_media: set[str] = set()
     index_rows: list[str] = []
-    used_names: dict[str, int] = {}
+    used_names: set[str] = set()
 
     media_root = media_dir.resolve() if media_dir else None
     try:
@@ -470,9 +493,12 @@ def build_offline_zip(
                 acct = c.get("account") or "default"
                 title = c.get("title") or c.get("username") or "会话"
                 base = safe_filename(f"{acct}_{title}", 50)
-                cnt = used_names.get(base, 0) + 1
-                used_names[base] = cnt
-                fname = f"{base}.html" if cnt == 1 else f"{base}_{cnt}.html"
+                fname = f"{base}.html"
+                cnt = 2
+                while fname.lower() in used_names:
+                    fname = f"{base}_{cnt}.html"
+                    cnt += 1
+                used_names.add(fname.lower())
                 rel_chat = f"chats/{fname}"
 
                 doc_html = (

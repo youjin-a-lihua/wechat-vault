@@ -30,7 +30,7 @@ WeChat Vault v2 将加密的微信桌面端数据库（WeChat / Weixin 4.x `db_s
 | **运行架构** | 多脚本 + 双 venv + 宿主机冻结卷 | 单一 `wv serve` 常驻守护进程（FastAPI + AsyncIO 任务引擎），空闲约 **50–125 MB RAM** |
 | **密钥获取与登录态** | 手工抓包 / 宿主机路径耦合，升级容器易断线 | **核心 + 微信侧车双容器解耦**；升级 `vault` 不断开 `wechat` 登录态；内置 `key-daemon` 自动扫进程内存 + **Decrypt Judge** 实时验真 |
 | **Windows 直推 NAS** | 必须挂载 SMB/NFS 共享目录 | `tools/keymate-windows.ps1` / `wv keymate auto` 本地扫内存并通过局域网 HTTP 增量推库与密钥 |
-| **全文检索** | 单纯 `LIKE` 全表扫描 | SQLite 外部内容 **FTS5 `trigram` 中文全文检索**（支持 2 字及以上精确高亮，`<3` 字及系统/非文本类型自动回落 `LIKE`） |
+| **全文检索** | 单纯 `LIKE` 全表扫描 | SQLite 外部内容 **FTS5 `trigram` 中文全文检索**（`>=3` 字符走 FTS5 覆盖全部 13 类文本/卡片/文件/转账消息，`<3` 字及纯媒体自动回落 `LIKE`） |
 | **特色消息与媒体** | 缺头像、引用/表情包/原图缺失 | `.dat` V2 密钥校准解码、**WxAM (`wxgf`) HEVC 原图还原**、视频 (`local_type=43`)、多片语音 (`media_*.db`)、SHA-256 防重名文件、SSRF 安全表情与头像双键索引 |
 | **前端体验** | 简陋列表页 | **文库风极简阅读室**：日/夜双色 + **6 套莫奈色卡**（青松/浅海/鸢尾/胭脂/麦穗/石墨）、媒体库视图、月历精准定位、移动端适配 & PWA |
 | **安全与冷备** | 易因直接拷贝 WAL 损坏主库 | 基于 **SQLite Online Backup API** 的每日一致性冷备 + 原始库 `inbox/raw/` 幂等防重归档快照 |
@@ -117,7 +117,7 @@ WV_PASSWORD=
 PUID=1000
 PGID=1001
 
-# 5. 可选：冷备 HDD 路径（留空不启用每日冷备）
+# 5. 可选：冷备专用空目录（切勿与 WV_DATA_DIR 相同、嵌套或为其父目录！需提前 mkdir 并 chown 给 PUID:PGID）
 WV_COLD_DIR=
 ```
 
@@ -150,7 +150,7 @@ WV_COLD_DIR=
 2. 打开 `http://192.0.2.10:13000`（或在方舟顶部点击桌面图标），手机微信扫码登录桌面版微信。
 3. **导入历史记录**：手机端进入 **微信 → 我 → 设置 → 通用 → 聊天记录迁移与备份 → 迁移 → 迁移到电脑微信**，选择需要归档的会话和全部时间范围传输至 NAS 侧车微信。
 4. **全自动闭环**：
-   - `wechat` 容器内嵌的 `s6-wv-keydaemon` 守护进程每 10 秒检查微信进程与 `db_storage`，一旦发现未验真分库即扫描内存并通过 **Decrypt Judge** 逐库校验，写入 `/data/wx_backup/all_keys.json`（权限 `0600`，日志严格脱敏）。
+   - `wechat` 容器内嵌的 `svc-wv-keydaemon` 守护进程自动检查微信进程与 `db_storage`，一旦发现未验真分库即扫描内存并通过 **Decrypt Judge** 逐库校验，按账号命名空间写入 `/data/wx_backup/all_keys.json`（目录 `0700`、文件 `0600`，日志严格脱敏）。
    - `vault` 核心容器监听 `xwechat_files` 与密钥文件变化，在变更防抖（默认 `WV_AUTOSYNC_STABLE=15` 秒）后自动触发增量解密、消息入库、`.dat` V2 / WxAM 原图还原、语音转码、文件去重与表情/头像索引，并通过 SSE 实时在 Web 界面展示进度。
 
 ### 方式 B：Windows 本机已登录微信一键直推 NAS（无需打开侧车）
@@ -164,8 +164,8 @@ WV_COLD_DIR=
 # 一键提取密钥 + 增量上传加密数据库与媒体文件 + 触发 NAS 同步
 .\tools\keymate-windows.ps1 -NasHost 192.0.2.10 -IncludeMedia
 
-# 若方舟已设置访问密码，通过 -Password 参数传入（内部通过 WV_PASSWORD 环境变量传递，不暴露在命令行历史中）：
-.\tools\keymate-windows.ps1 -NasHost 192.0.2.10 -Password "你的方舟密码" -IncludeMedia
+# 若方舟已设置访问密码，建议通过 WV_PASSWORD 环境变量或交互输入（避免明文密码留在 PowerShell 命令行历史中；脚本退出时会自动清理临时环境变量）：
+.\tools\keymate-windows.ps1 -NasHost 192.0.2.10 -IncludeMedia -Https
 
 # 仅推送密钥，不上传文件（适合已通过其它方式拷贝了 xwechat_files 的场景）：
 .\tools\keymate-windows.ps1 -NasHost 192.0.2.10 -KeysOnly
@@ -236,7 +236,7 @@ wv keymate verify .\local_keys\all_keys.json --db-dir "C:\Users\<user>\Documents
    ```
 
 所有内置 CLI 子命令一览：
-`wv serve` · `wv migrate-v1` · `wv sync`（支持 `--force`、`--no-media`） · `wv import` · `wv backup` · `wv keymate` · `wv key-daemon` · `wv merge-accounts` · `wv repair-data`。
+`wv serve` · `wv migrate-v1` · `wv sync`（支持 `--force`、`--no-media`） · `wv import` · `wv backup` · `wv keymate`（支持 `--https`） · `wv key-daemon` · `wv merge-accounts`（支持 `--dry-run`） · `wv repair-data` · `wv hash-password`。
 
 ---
 
@@ -251,7 +251,7 @@ wv keymate verify .\local_keys\all_keys.json --db-dir "C:\Users\<user>\Documents
 ### 2. 每日一致性冷备
 在 `deploy/.env` 中设置 `WV_COLD_DIR=/your/hdd/backup/wechat-vault-cold`：
 - 容器每天在 `WV_BACKUP_HOUR`（默认凌晨 `3` 点）自动运行，或由用户在后台面板点击 **「备份加密库」** 手动触发；
-- 主库 `vault_v2.db` 严格通过 **SQLite Online Backup API** 创建事务一致性快照，其余媒体与密钥资产做增量镜像对比校验，**绝不直接对正在 WAL 写入的 `.db` 执行 `cp`**；冷备目录会自动校验禁止与 `WV_DATA_DIR` 相同并避免嵌套自递归。
+- 主库 `vault_v2.db` 严格通过 **SQLite Online Backup API** 创建事务一致性快照（自动清理残留 `-wal`/`-shm` 并校验禁止覆盖活动主库）；其余资产增量镜像并以 `.wv-cold-backup.json` 标记管理范围，**仅清理此前由方舟写入的旧副本，不会误删无关文件**；且冷备目录必须为空或已含方舟标记、不得与 `WV_DATA_DIR` 相同或存在父子嵌套关系。
 
 ---
 
@@ -270,11 +270,12 @@ wv keymate verify .\local_keys\all_keys.json --db-dir "C:\Users\<user>\Documents
 | `WV_COLD_DIR` | 空 | 宿主机冷备路径，设值后映射到 `/data-cold` |
 | `WV_CONFIG_DIR` | `${WV_DATA_DIR}/wechat-home` | 微信桌面侧车持久化配置与缓存目录 (`/config`) |
 | `PUID` / `PGID` | `1000` / `1001` | 容器进程 UID / GID |
-| `WV_ALLOW_CIDRS` | `127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16` | 允许访问的源 IP 网段白名单 |
+| `WV_ALLOW_CIDRS` | `127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7,fe80::/10` | 允许访问的源 IP 网段白名单（设为空则仅放行本机回环；任一条目非法即全部拒绝 fail-closed） |
+| `WV_ALLOW_SKIP_SETUP` | `0` | 是否允许非本机回环地址跳过首次密码设置（默认仅本机可跳过） |
 | `WV_TRUST_PROXY` | `0` | 设 `1` 时启用反代头（取 `X-Forwarded-For` 最右端可信跳） |
 | `WV_COOKIE_SECURE` | `0` | 仅当部署在全站 HTTPS 后时设 `1` |
 | `WV_TOKEN_TTL_DAYS` | `7` | Web 登录 Cookie 有效期（天，下限 1 小时） |
-| `WV_PASSWORD_HASH` / `WV_SECRET` | 空 | 可选预置 PBKDF2 密码哈希与签名密钥（留空则走 Web 向导与自动随机生成） |
+| `WV_PASSWORD_HASH` / `WV_SECRET` | 空 | 可选预置哈希（推荐用 `wv hash-password` 生成不含 `$` 的 `pbkdf2_sha256:600000:...` 格式；若含 `$` 请用单引号包裹）与签名密钥 |
 | `WV_TZ_OFFSET` | `8` | 时区偏移小时数（范围 `-12` ~ `14`） |
 | `WV_AUTOSYNC` | `1` | 是否开启后台自动检测同步（`1`/`0`） |
 | `WV_AUTOSYNC_POLL` | `30` | 检测微信数据库/密钥变化轮询间隔（秒） |
@@ -307,9 +308,10 @@ wv keymate verify .\local_keys\all_keys.json --db-dir "C:\Users\<user>\Documents
 2. 不要手动以纯 `root` 身份在宿主机直接执行写入 `/data` 的调试脚本；`wechat` 侧车中的 `s6-wv-keydaemon` 已内置 `_chown_if_root()` 自动对齐 `PUID:PGID` 属主。
 
 ### 5. `wechat` 侧车安全与反向代理配置注意事项
-- `wechat` 侧车容器为支持从同容器读取微信进程内存抓取密钥，使用了 `network_mode: host`、`CAP_SYS_PTRACE` 与 `seccomp=unconfined`：
-  - 若 NAS 仅处家庭或受控局域网且有路由器防火墙隔离，可保持 `WV_PASSWORD=` 留空方便免密扫码；
-  - **一旦任何端口可能触及不可信网络或外部转发，务必为 `WV_PASSWORD` 设置强密码，且禁止将 `:13000` / `:8790` 直接映射暴露到公网！**
+- `wechat` 侧车容器已改用 **`bridge` 网络**并严格绑定至 `${WV_BIND_IP}:13000` / `:13001`（`CAP_SYS_PTRACE` 与 `seccomp=unconfined` 仅作用于同容器内读取微信进程内存）：
+  - 若 NAS 仅处家庭或受控局域网，可保持 `WV_PASSWORD=` 留空方便免密扫码；
+  - **一旦设置 `WV_PASSWORD`，请使用 `https://<WV_BIND_IP>:13001` 访问侧车桌面**（避免 Basic Auth 明文传输）；且切勿将 `:13000` / `:13001` / `:8790` 直接映射暴露到公网！
+  - `.env` 中若密码或密钥含 `$` 符号，请用单引号包裹（例如 `WV_PASSWORD='p$ssword'`），防止 Docker Compose 展开截断。
 - 若通过 Nginx / Caddy 反代提供公网 HTTPS 访问：务必在反代上启用全站认证/TLS，将 `WV_TRUST_PROXY=1`、`WV_COOKIE_SECURE=1` 开启，并确保反代正确追加客户端 IP 到 `X-Forwarded-For`（方舟默认取 `X-Forwarded-For` 最右一跳可信 IP）。
 
 ### 6. 如何升级方舟而不掉微信登录态？

@@ -314,7 +314,11 @@ def test_engine_wait_job_multicast_importer_and_cold_self_skip(tmp_path: Path) -
 
     nested_cold = data_dir / "cold_sub"
     nested_cold.mkdir()
-    mres = _mirror_tree(data_dir, nested_cold, db_name=settings.db_path.name)
+    with pytest.raises(ValueError):
+        _mirror_tree(data_dir, nested_cold, db_name=settings.db_path.name)
+
+    disjoint_cold = tmp_path / "cold_ok"
+    mres = _mirror_tree(data_dir, disjoint_cold, db_name=settings.db_path.name)
     assert mres["errors"] == 0
 
     # VaultEngine.submit_job + wait_job waits until completion (no premature return)

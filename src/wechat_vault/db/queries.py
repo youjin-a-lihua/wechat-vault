@@ -19,10 +19,12 @@ _MEDIA_OK = re.compile(r"^(?:https?://|/(?!/))", re.I)
 
 
 def safe_media_url(val: Any) -> str:
-    """Allow only http(s) URLs or single-slash site-relative paths."""
+    """Allow only http(s) URLs or single-slash site-relative paths without backslashes/control chars."""
     if not isinstance(val, str) or not val:
         return ""
     s = val.strip()
+    if "\\" in s or any(ord(c) < 0x20 for c in s):
+        return ""
     return s if _MEDIA_OK.match(s) else ""
 
 

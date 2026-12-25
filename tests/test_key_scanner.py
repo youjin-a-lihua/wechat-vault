@@ -130,7 +130,7 @@ def test_sync_remote_manifest_and_upload_file_security(tmp_path: Path) -> None:
     store = VaultStore(settings.db_path)
     app = create_app(settings, store=store)
 
-    with TestClient(app) as client:
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
         r = client.post("/api/setup", json={"password": "StrongPassword!123"})
         assert r.status_code == 200
 

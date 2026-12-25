@@ -122,8 +122,23 @@ def _cmd_merge_accounts(args: argparse.Namespace) -> int:
         store,
         source_account_id=args.source_id,
         target_account_id=args.target_id,
+        dry_run=args.dry_run,
     )
     print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_hash_password(args: argparse.Namespace) -> int:
+    import getpass
+    from .api.auth import hash_password
+
+    pw = args.password
+    if not pw:
+        pw = getpass.getpass("Enter password (min 8 chars): ")
+    if len(pw) < 8:
+        print("Error: password must be at least 8 characters", flush=True)
+        return 1
+    print(hash_password(pw, sep=":"))
     return 0
 
 
@@ -179,6 +194,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_ma.add_argument("--data-dir", default=None)
     p_ma.add_argument("--source-id", type=int, default=None)
     p_ma.add_argument("--target-id", type=int, default=None)
+    p_ma.add_argument("--dry-run", action="store_true", help="Simulate merge without mutating DB")
+
+    p_hp = sub.add_parser("hash-password", help="Generate Compose-safe PBKDF2 hash (no '$')")
+    p_hp.add_argument("--password", default="", help="Password to hash (prompts interactively if omitted)")
 
     p_rp = sub.add_parser("repair-data", help="Clean raw XML & backfill quote/file/link metadata")
     p_rp.add_argument("--data-dir", default=None)
@@ -199,6 +218,7 @@ def main(argv: list[str] | None = None) -> int:
         "key-daemon": _cmd_key_daemon,
         "merge-accounts": _cmd_merge_accounts,
         "repair-data": _cmd_repair_data,
+        "hash-password": _cmd_hash_password,
     }
     return dispatch[args.cmd](args)
 

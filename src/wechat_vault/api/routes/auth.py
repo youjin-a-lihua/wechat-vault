@@ -62,7 +62,22 @@ async def api_setup(req: Request):
 
 @router.post("/api/setup/skip")
 async def api_setup_skip(req: Request):
+    import ipaddress
+    from ..app import client_ip
+
     mgr: auth_mod.AuthManager = req.app.state.auth
+    settings = req.app.state.settings
+    cip = client_ip(req, settings)
+    is_loopback = False
+    try:
+        is_loopback = ipaddress.ip_address((cip or "").strip().split("%")[0]).is_loopback
+    except ValueError:
+        is_loopback = False
+    if not is_loopback and not settings.allow_skip_setup:
+        return JSONResponse(
+            {"detail": "仅允许本机回环地址跳过初始化，或显式设置 WV_ALLOW_SKIP_SETUP=1"},
+            status_code=403,
+        )
     if not mgr.uninitialized:
         return JSONResponse({"detail": "已初始化"}, status_code=409)
     try:

@@ -153,7 +153,7 @@ async def api_keys_upload(req: Request):
     # Run Decrypt Judge against any discovered WeChat db_storage directories
     accounts = discover_wechat_accounts(settings.wechat_files_dir)
     judge_results: list[dict[str, Any]] = []
-    derived_keys = dict(keys)
+    verified_by_acct: dict[str, dict[str, dict[str, str]]] = {}
     any_dbs = False
 
     for acct in accounts:
@@ -167,10 +167,12 @@ async def api_keys_upload(req: Request):
             probe_db_dir,
             db_dir,
             passphrase_hex=passphrase,
-            keys=derived_keys,
+            keys=keys,
             extras=extras,
         )
-        derived_keys.update(res["keys"])
+        vkeys = res.get("verified_keys", {})
+        if vkeys:
+            verified_by_acct[acct["wxid"]] = vkeys
         judge_results.append(
             {
                 "wxid": acct["wxid"],
@@ -188,21 +190,51 @@ async def api_keys_upload(req: Request):
         )
 
     meta = bundle.get("meta") or {}
-    written = save_key_material(
-        settings.keys_dir,
-        passphrase_hex=passphrase,
-        keys=derived_keys if derived_keys else None,
-        wxid=meta.get("wxid") or (accounts[0]["wxid"] if accounts else ""),
-        source=meta.get("source") or source_tag,
-        db_dir=meta.get("db_dir", ""),
-        wechat_version=meta.get("wechat_version", ""),
-        merge_keys=True,
-    )
+    written: dict[str, str] = {}
+    total_saved_keys = 0
+    if any_dbs:
+        if passphrase:
+            written.update(
+                save_key_material(
+                    settings.keys_dir,
+                    passphrase_hex=passphrase,
+                    wxid=meta.get("wxid") or (accounts[0]["wxid"] if accounts else ""),
+                    source=meta.get("source") or source_tag,
+                    db_dir=meta.get("db_dir", ""),
+                    wechat_version=meta.get("wechat_version", ""),
+                    merge_keys=True,
+                )
+            )
+        for acct_wxid, vkeys in verified_by_acct.items():
+            w = save_key_material(
+                settings.keys_dir,
+                keys=vkeys,
+                wxid=acct_wxid,
+                source=meta.get("source") or source_tag,
+                db_dir=meta.get("db_dir", ""),
+                wechat_version=meta.get("wechat_version", ""),
+                merge_keys=True,
+            )
+            written.update(w)
+            total_saved_keys += len(vkeys)
+    else:
+        written = save_key_material(
+            settings.keys_dir,
+            passphrase_hex=passphrase,
+            keys=keys if keys else None,
+            wxid=meta.get("wxid") or "",
+            source=meta.get("source") or source_tag,
+            db_dir=meta.get("db_dir", ""),
+            wechat_version=meta.get("wechat_version", ""),
+            merge_keys=True,
+        )
+        total_saved_keys = len(keys)
     return {
         "ok": True,
+        "verified": any_dbs,
         "written": list(written.keys()),
         "passphrase_masked": mask_secret(passphrase) if passphrase else "",
-        "keys_count": len(derived_keys),
+        "keys_count": total_saved_keys,
         "judge": judge_results,
     }
 
@@ -420,7 +452,7 @@ def api_sync_remote_manifest(req: Request, wxid: str = Query(..., min_length=1))
         for p in sub_dir.rglob("*"):
             if not p.is_file():
                 continue
-            if sub_name == "db_storage" and p.suffix.lower() != ".db":
+            if sub_name == "db_storage" and not p.name.lower().endswith((".db", ".db-wal", ".db-shm")):
                 continue
             try:
                 st = p.stat()

@@ -661,11 +661,25 @@ class _LinuxProcessReader:
             except ValueError:
                 continue
             rsize = end - start
-            if rsize <= 0 or rsize > self.max_region_bytes:
+            if rsize <= 0:
                 continue
-            data = self.read_at(start, rsize)
-            if data:
-                out.append((start, data))
+            if rsize <= 64 * 1024 * 1024:
+                data = self.read_at(start, rsize)
+                if data:
+                    out.append((start, data))
+            else:
+                # Chunk oversized regions so large heaps aren't silently skipped
+                chunk_sz = 64 * 1024 * 1024
+                overlap = 4096
+                off = 0
+                while off < rsize:
+                    to_read = min(chunk_sz, rsize - off)
+                    data = self.read_at(start + off, to_read)
+                    if data:
+                        out.append((start + off, data))
+                    if off + to_read >= rsize:
+                        break
+                    off += chunk_sz - overlap
         self._cached_regions = out
         return out
 
@@ -687,6 +701,7 @@ class _LinuxProcessReader:
         return res if len(res) == size else b""
 
     def close(self) -> None:
+        self._cached_regions = None
         if self._fd is not None:
             try:
                 os.close(self._fd)
@@ -803,16 +818,29 @@ class _WindowsProcessReader:
                 and mbi.Type == 0x20000
                 and (mbi.Protect & 0xFF) in (0x04, 0x08, 0x40)
                 and not (mbi.Protect & 0x101)
-                and rsize <= self.max_region_bytes
             ):
-                data = self.read_at(base, rsize)
-                if data:
-                    out.append((base, data))
+                if rsize <= 64 * 1024 * 1024:
+                    data = self.read_at(base, rsize)
+                    if data:
+                        out.append((base, data))
+                else:
+                    chunk_sz = 64 * 1024 * 1024
+                    overlap = 4096
+                    off = 0
+                    while off < rsize:
+                        to_read = min(chunk_sz, rsize - off)
+                        data = self.read_at(base + off, to_read)
+                        if data:
+                            out.append((base + off, data))
+                        if off + to_read >= rsize:
+                            break
+                        off += chunk_sz - overlap
             addr = base + rsize
         self._cached_regions = out
         return out
 
     def close(self) -> None:
+        self._cached_regions = None
         if self._handle:
             self._kernel32.CloseHandle(self._handle)
             self._handle = None

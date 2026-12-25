@@ -4,32 +4,48 @@ from __future__ import annotations
 
 SCHEMA_VERSION = 2
 
-FTS_TYPES = ("text", "quote", "link", "system", "other")
+FTS_TYPES = (
+    "text",
+    "quote",
+    "link",
+    "file",
+    "miniprogram",
+    "channels",
+    "chat_history",
+    "transfer",
+    "redpacket",
+    "location",
+    "card",
+    "system",
+    "other",
+)
+
+_FTS_TYPES_SQL = ", ".join(f"'{t}'" for t in FTS_TYPES)
 
 FTS_TRIGGER_NAMES = ("messages_ai", "messages_ad", "messages_au")
 
 FTS_TRIGGER_STATEMENTS = (
-    """CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages
-WHEN new.type IN ('text', 'quote', 'link', 'system', 'other') AND COALESCE(new.content, '') <> ''
+    f"""CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages
+WHEN new.type IN ({_FTS_TYPES_SQL}) AND COALESCE(new.content, '') <> ''
 BEGIN
     INSERT INTO messages_fts(rowid, content, sender)
     VALUES (new.id, new.content, new.sender);
 END""",
-    """CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages
-WHEN old.type IN ('text', 'quote', 'link', 'system', 'other') AND COALESCE(old.content, '') <> ''
+    f"""CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages
+WHEN old.type IN ({_FTS_TYPES_SQL}) AND COALESCE(old.content, '') <> ''
 BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, content, sender)
     VALUES ('delete', old.id, old.content, old.sender);
 END""",
-    """CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages
+    f"""CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages
 BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, content, sender)
     SELECT 'delete', old.id, old.content, old.sender
-    WHERE old.type IN ('text', 'quote', 'link', 'system', 'other') AND COALESCE(old.content, '') <> '';
+    WHERE old.type IN ({_FTS_TYPES_SQL}) AND COALESCE(old.content, '') <> '';
 
     INSERT INTO messages_fts(rowid, content, sender)
     SELECT new.id, new.content, new.sender
-    WHERE new.type IN ('text', 'quote', 'link', 'system', 'other') AND COALESCE(new.content, '') <> '';
+    WHERE new.type IN ({_FTS_TYPES_SQL}) AND COALESCE(new.content, '') <> '';
 END""",
 )
 
@@ -113,30 +129,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
     tokenize='trigram'
 );
 
-CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages
-WHEN new.type IN ('text', 'quote', 'link', 'system', 'other') AND COALESCE(new.content, '') <> ''
-BEGIN
-    INSERT INTO messages_fts(rowid, content, sender)
-    VALUES (new.id, new.content, new.sender);
-END;
-
-CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages
-WHEN old.type IN ('text', 'quote', 'link', 'system', 'other') AND COALESCE(old.content, '') <> ''
-BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, content, sender)
-    VALUES ('delete', old.id, old.content, old.sender);
-END;
-
-CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages
-BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, content, sender)
-    SELECT 'delete', old.id, old.content, old.sender
-    WHERE old.type IN ('text', 'quote', 'link', 'system', 'other') AND COALESCE(old.content, '') <> '';
-
-    INSERT INTO messages_fts(rowid, content, sender)
-    SELECT new.id, new.content, new.sender
-    WHERE new.type IN ('text', 'quote', 'link', 'system', 'other') AND COALESCE(new.content, '') <> '';
-END;
+""" + FTS_TRIGGERS_SQL + """
 
 CREATE TABLE IF NOT EXISTS media_cache (
     account_key TEXT NOT NULL,

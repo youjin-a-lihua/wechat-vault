@@ -53,6 +53,17 @@ def _parse_backup_hour() -> int | None:
         return 3
 
 
+DEFAULT_ALLOW_CIDRS = [
+    "127.0.0.1/32",
+    "::1/128",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "fc00::/7",
+    "fe80::/10",
+]
+
+
 @dataclass
 class Settings:
     """Centralized application settings."""
@@ -70,13 +81,14 @@ class Settings:
     logs_dir: Path
     auth_file: Path
 
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 8790
     tz_offset: float = 8.0
 
     password_hash: str = ""
     secret: str = ""
-    allow_cidrs: list[str] = field(default_factory=list)
+    allow_cidrs: list[str] = field(default_factory=lambda: list(DEFAULT_ALLOW_CIDRS))
+    allow_skip_setup: bool = False
     trust_proxy: bool = False
     cookie_secure: bool = False
     token_ttl_days: float = 7.0
@@ -92,6 +104,7 @@ class Settings:
     ffmpeg_bin: str = "ffmpeg"
     ffmpeg_timeout: int = 90
     wechat_desktop_port: int = 13000
+    wechat_desktop_https_port: int = 13001
     wechat_status_file: Path = Path("/data/wechat-state/status.json")
     wechat_ctl_script: Path = Path("/app/deploy/wechat-runtime.sh")
 
@@ -143,11 +156,13 @@ class Settings:
         )
         cold_dir = Path(raw_cold).expanduser().resolve() if raw_cold else None
 
-        cidrs = [
-            c.strip()
-            for c in (os.environ.get("WV_ALLOW_CIDRS", "") or "").split(",")
-            if c.strip()
-        ]
+        raw_cidrs_env = os.environ.get("WV_ALLOW_CIDRS")
+        if raw_cidrs_env is None:
+            cidrs = list(DEFAULT_ALLOW_CIDRS)
+        else:
+            parsed_cidrs = [c.strip() for c in raw_cidrs_env.split(",") if c.strip()]
+            # Fail-closed to loopback if explicitly set empty
+            cidrs = parsed_cidrs if parsed_cidrs else ["127.0.0.1/32", "::1/128"]
 
         return cls(
             data_dir=data_dir,
@@ -162,12 +177,13 @@ class Settings:
             cold_dir=cold_dir,
             logs_dir=_path("WV_LOGS", data_dir / "logs"),
             auth_file=_path("WV_AUTH_FILE", data_dir / "auth.json"),
-            host=os.environ.get("WV_HOST", "").strip() or "0.0.0.0",
+            host=os.environ.get("WV_HOST", "").strip() or "127.0.0.1",
             port=_env_int("WV_PORT", 8790, 1),
             tz_offset=max(-12.0, min(14.0, _env_float("WV_TZ_OFFSET", 8.0))),
             password_hash=os.environ.get("WV_PASSWORD_HASH", "").strip(),
             secret=os.environ.get("WV_SECRET", "").strip(),
             allow_cidrs=cidrs,
+            allow_skip_setup=_env_bool("WV_ALLOW_SKIP_SETUP", False),
             trust_proxy=_env_bool("WV_TRUST_PROXY", False),
             cookie_secure=_env_bool("WV_COOKIE_SECURE", False),
             token_ttl_days=max(1.0 / 24.0, _env_float("WV_TOKEN_TTL_DAYS", 7.0)),
@@ -181,6 +197,7 @@ class Settings:
             ffmpeg_bin=os.environ.get("WV_FFMPEG", "ffmpeg").strip() or "ffmpeg",
             ffmpeg_timeout=_env_int("WV_FFMPEG_TIMEOUT", 90, 5),
             wechat_desktop_port=_env_int("WV_KASMVNC_PORT", 13000, 1),
+            wechat_desktop_https_port=_env_int("WV_KASMVNC_HTTPS_PORT", 13001, 1),
             wechat_status_file=_path(
                 "WV_WECHAT_STATUS", data_dir / "wechat-state" / "status.json"
             ),

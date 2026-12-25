@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import json
 import logging
 import os
 import shutil
@@ -133,34 +134,61 @@ def ingest_raw(
     return {"moved": moved, "skip_dup": skip_dup, "bytes": total_bytes, "generation": day}
 
 
+COLD_MARKER = ".wv-cold-backup.json"
+
+
+def _assert_disjoint_dirs(src: Path, dst: Path) -> None:
+    src_res = src.expanduser().resolve()
+    dst_res = dst.expanduser().resolve()
+    if dst_res == src_res:
+        raise ValueError("WV_COLD_DIR must not equal WV_DATA_DIR")
+    if dst_res.is_relative_to(src_res):
+        raise ValueError("WV_COLD_DIR must not be inside WV_DATA_DIR")
+    if src_res.is_relative_to(dst_res):
+        raise ValueError("WV_COLD_DIR must not be a parent directory of WV_DATA_DIR")
+    if src_res.exists() and dst_res.exists():
+        try:
+            if os.path.samefile(src_res, dst_res):
+                raise ValueError("WV_COLD_DIR must not refer to the same directory as WV_DATA_DIR")
+        except OSError:
+            pass
+
+
 def _mirror_tree(src: Path, dst: Path, *, db_name: str = "vault_v2.db") -> dict[str, int]:
     stats = {"copied": 0, "skipped": 0, "deleted": 0, "errors": 0, "bytes": 0}
     if not src.is_dir():
         return stats
+    _assert_disjoint_dirs(src, dst)
     dst.mkdir(parents=True, exist_ok=True)
-    src_res = src.resolve()
-    dst_res = dst.resolve()
+
+    marker_path = dst / COLD_MARKER
+    prev_managed: set[str] = set()
+    if marker_path.is_file():
+        try:
+            raw_m = json.loads(marker_path.read_text(encoding="utf-8"))
+            if isinstance(raw_m, dict) and isinstance(raw_m.get("managed_files"), list):
+                prev_managed = {str(x) for x in raw_m["managed_files"] if isinstance(x, str)}
+        except (OSError, ValueError):
+            prev_managed = set()
 
     skip_names = {"logs"}
     skip_suffixes = (".db-wal", ".db-shm", ".tmp")
     src_rels: set[str] = set()
 
     for root, dirs, fns in os.walk(src, followlinks=False):
-        root_res = Path(root).resolve()
-        if root_res == dst_res or dst_res in root_res.parents:
-            dirs[:] = []
-            continue
         rel_root = Path(root).relative_to(src)
         if rel_root.parts and rel_root.parts[0] in skip_names:
             dirs[:] = []
             continue
         for fn in fns:
-            if fn.endswith(skip_suffixes) or fn.startswith(f".{db_name}"):
+            if fn.endswith(skip_suffixes) or fn.startswith(f".{db_name}") or fn == COLD_MARKER:
                 continue
             # Primary SQLite DB is backed up via Online Backup API, never shutil.copy2
             if rel_root == Path(".") and fn.startswith(db_name):
                 continue
             sp = Path(root) / fn
+            if sp.is_symlink():
+                continue
             rel = (rel_root / fn).as_posix()
             src_rels.add(rel)
             dp = dst / rel
@@ -184,22 +212,26 @@ def _mirror_tree(src: Path, dst: Path, *, db_name: str = "vault_v2.db") -> dict[
                 stats["errors"] += 1
                 log.warning("Cold mirror error for %s: %s", rel, exc)
 
-    for root, dirs, fns in os.walk(dst, followlinks=False):
-        rel_root = Path(root).relative_to(dst)
-        if rel_root.parts and rel_root.parts[0] in skip_names:
-            dirs[:] = []
+    # Delete ONLY files that were previously managed by this cold backup mirror
+    for rel in sorted(prev_managed - src_rels):
+        if rel == db_name or rel == COLD_MARKER or rel.startswith("logs/"):
             continue
-        for fn in fns:
-            if rel_root == Path(".") and fn.startswith(db_name):
-                continue
-            rel = (rel_root / fn).as_posix()
-            if rel not in src_rels:
-                try:
-                    (dst / rel).unlink()
-                    stats["deleted"] += 1
-                except OSError:
-                    stats["errors"] += 1
+        target = (dst / rel).resolve()
+        try:
+            target.relative_to(dst.resolve())
+        except ValueError:
+            continue
+        if target.is_file() or target.is_symlink():
+            try:
+                target.unlink()
+                stats["deleted"] += 1
+            except OSError:
+                stats["errors"] += 1
 
+    atomic_write_json(
+        marker_path,
+        {"version": 1, "db_name": db_name, "managed_files": sorted(src_rels)},
+    )
     return stats
 
 
@@ -207,8 +239,16 @@ def backup_cold(store: VaultStore, settings: Settings) -> dict[str, Any]:
     """Perform crash-consistent SQLite Online Backup + incremental asset mirror."""
     if not settings.cold_dir:
         return {"skipped": "WV_COLD_DIR not configured"}
-    if settings.cold_dir.resolve() == settings.data_dir.resolve():
-        raise ValueError("WV_COLD_DIR must not equal WV_DATA_DIR")
+    _assert_disjoint_dirs(settings.data_dir, settings.cold_dir)
+
+    if settings.cold_dir.is_dir():
+        existing = list(settings.cold_dir.iterdir())
+        has_marker = (settings.cold_dir / COLD_MARKER).is_file()
+        has_db = (settings.cold_dir / settings.db_path.name).is_file()
+        if existing and not has_marker and not has_db:
+            raise ValueError(
+                "WV_COLD_DIR points to a non-empty directory without a WeChat Vault cold backup marker"
+            )
 
     settings.cold_dir.mkdir(parents=True, exist_ok=True)
     db_dst = settings.cold_dir / settings.db_path.name

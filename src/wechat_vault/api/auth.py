@@ -28,13 +28,16 @@ MAX_FAILS = 5
 LOCK_SECONDS = 300
 
 
-def hash_password(password: str, rounds: int = PBKDF2_ROUNDS) -> str:
+def hash_password(password: str, rounds: int = PBKDF2_ROUNDS, *, sep: str = "$") -> str:
     salt = secrets.token_bytes(SALT_BYTES)
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, rounds)
-    return "pbkdf2_sha256${}${}${}".format(
-        rounds,
-        base64.b64encode(salt).decode("ascii"),
-        base64.b64encode(dk).decode("ascii"),
+    return sep.join(
+        (
+            "pbkdf2_sha256",
+            str(rounds),
+            base64.b64encode(salt).decode("ascii"),
+            base64.b64encode(dk).decode("ascii"),
+        )
     )
 
 
@@ -42,10 +45,15 @@ def verify_password(password: str, encoded: str) -> bool:
     if not encoded or not password:
         return False
     try:
-        algo, rounds_s, salt_b64, hash_b64 = encoded.split("$")
+        if encoded.startswith("pbkdf2_sha256:"):
+            algo, rounds_s, salt_b64, hash_b64 = encoded.split(":")
+        else:
+            algo, rounds_s, salt_b64, hash_b64 = encoded.split("$")
         if algo != "pbkdf2_sha256":
             return False
         rounds = int(rounds_s)
+        if rounds < 10_000:
+            return False
         salt = base64.b64decode(salt_b64)
         expect = base64.b64decode(hash_b64)
     except (ValueError, IndexError):
@@ -77,18 +85,19 @@ def make_token(secret: str, ttl: int, epoch: int = 1, sid: str = "") -> str:
 
 
 def parse_token(secret: str, token: str) -> tuple[int, int, str] | None:
-    if not token:
+    if not token or not isinstance(token, str) or not token.isascii():
         return None
     parts = token.split(".")
     if len(parts) != 4:
         return None
     exp_s, epoch_s, sid, sig = parts
     payload = f"{exp_s}.{epoch_s}.{sid}"
-    if not hmac.compare_digest(_sign(secret.encode("utf-8"), payload), sig):
-        return None
     try:
+        expected = _sign(secret.encode("utf-8"), payload)
+        if not hmac.compare_digest(expected, sig):
+            return None
         return int(exp_s), int(epoch_s), sid
-    except ValueError:
+    except (UnicodeEncodeError, ValueError, TypeError):
         return None
 
 
@@ -132,10 +141,16 @@ def parse_net(cidr: str):
 def ip_in_any(ip: str, cidrs: Iterable[str]) -> bool:
     raw = [str(c or "").strip() for c in cidrs if str(c or "").strip()]
     if not raw:
-        return True
-    nets = [n for n in (parse_net(c) for c in raw) if n]
-    if not nets:
         return False
+    if "*" in raw:
+        return True
+    nets = []
+    for c in raw:
+        net = parse_net(c)
+        if net is None:
+            log.warning("Invalid CIDR entry %r in allow_cidrs; failing closed", c)
+            return False
+        nets.append(net)
     if not ip:
         return False
     try:
@@ -213,12 +228,18 @@ class AuthManager:
         self.password_hash: str = (
             settings.password_hash or file_data.get("password_hash", "")
         )
+        generated_secret = not (settings.secret or file_data.get("secret"))
         self.secret: str = (
             settings.secret or file_data.get("secret", "") or gen_secret()
         )
         self.setup_skipped: bool = bool(file_data.get("setup_skipped", False))
         self.epoch: int = int(file_data.get("epoch") or 1)
         self.revoked: list[str] = list(file_data.get("revoked") or [])[-MAX_REVOKED:]
+        if self.password_hash and generated_secret:
+            try:
+                self._persist()
+            except OSError as exc:
+                log.warning("Could not persist generated session secret: %s", exc)
 
     def _load_file(self) -> dict[str, Any]:
         if not self.auth_file.is_file():

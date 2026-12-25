@@ -66,7 +66,7 @@ export const fmtSize = fmtBytes;
 
 export function safeUrl(u) {
   const s = String(u || '').trim();
-  if (!s) return '';
+  if (!s || s.includes('\\') || /[\x00-\x1f]/.test(s)) return '';
   if (s.startsWith('/') && !s.startsWith('//')) return s;
   if (/^https?:\/\//i.test(s)) return s;
   return '';

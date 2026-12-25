@@ -1,5 +1,12 @@
 #!/usr/bin/with-contenv bash
 mkdir -p /data/logs /data/wx_backup 2>/dev/null || true
+if [ -n "${PUID:-}" ] && [ -n "${PGID:-}" ]; then
+  [ -d /data/logs ] && [ ! -L /data/logs ] && chown "${PUID}:${PGID}" /data/logs 2>/dev/null || true
+  [ -d /data/wx_backup ] && [ ! -L /data/wx_backup ] && chown "${PUID}:${PGID}" /data/wx_backup 2>/dev/null || true
+  chmod 700 /data/wx_backup 2>/dev/null || true
+  touch /data/logs/key-daemon.log 2>/dev/null || true
+  [ ! -L /data/logs/key-daemon.log ] && chown "${PUID}:${PGID}" /data/logs/key-daemon.log 2>/dev/null || true
+fi
 export PYTHONPATH=/opt/wv-sidecar
 export WV_WECHAT_FILES="${WV_WECHAT_FILES:-/config/xwechat_files}"
 exec >> /data/logs/key-daemon.log 2>&1

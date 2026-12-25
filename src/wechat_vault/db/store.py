@@ -97,11 +97,20 @@ class VaultStore:
             return True, "ok"
         except sqlite3.Error as exc:
             log.warning("Health check DB error: %s", exc)
-            return False, str(exc)[:200]
+            return False, "error"
 
     def online_backup(self, dst_path: str | Path) -> Path:
         """Create a crash-consistent WAL snapshot via sqlite3.Connection.backup()."""
         dst = Path(dst_path).expanduser().resolve()
+        src_res = self.db_path.expanduser().resolve()
+        if dst == src_res:
+            raise ValueError("Backup destination must not be the active database")
+        if dst.exists() and self.db_path.exists():
+            try:
+                if os.path.samefile(dst, self.db_path):
+                    raise ValueError("Backup destination must not be the active database")
+            except OSError:
+                pass
         dst.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(
             dir=str(dst.parent), prefix=f".{dst.name}.", suffix=".tmp"
@@ -123,6 +132,13 @@ class VaultStore:
                 except OSError:
                     pass
             os.replace(tmp_path, dst)
+            for suffix in ("-wal", "-shm"):
+                stale = dst.with_name(dst.name + suffix)
+                if stale.exists():
+                    try:
+                        stale.unlink()
+                    except OSError:
+                        pass
         except BaseException:
             try:
                 tmp_path.unlink(missing_ok=True)
@@ -214,7 +230,7 @@ class VaultStore:
                     conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0]
                 )
                 is_default_acct = (lr["key"] in ("默认账号", "default", "")) or (lr["alias"] in ("默认账号", "default"))
-                if overlap >= 3 or (total_accts == 1 and overlap >= 1) or (total_accts == 1 and is_default_acct and len(convs) > 0):
+                if overlap >= 3 or (total_accts == 1 and overlap >= 1):
                     now = int(time.time())
                     old_alias = (lr["alias"] or "").strip()
                     new_alias = (

@@ -125,7 +125,8 @@ def decrypt_db_stream(
     except OSError as exc:
         log.warning("Cannot stat %s: %s", src_path.name, exc)
         return False
-    if fsize < PAGE_SZ:
+    if fsize < PAGE_SZ or (fsize % PAGE_SZ) != 0:
+        log.warning("Invalid/truncated SQLCipher DB size for %s: %d", src_path.name, fsize)
         return False
 
     n_pages = fsize // PAGE_SZ
@@ -203,7 +204,7 @@ def decrypt_db_stream(
                         if not looks_like_sqlite_page0(plain_page):
                             if passphrase_hex and enc_key_hex:
                                 fb = _pick_keys(page0, prefer_enc_only=True)
-                                if fb:
+                                if fb and (not verify_hmac or verify_page_hmac(page0, 1, fb[1])):
                                     pt_fb = _AES.new(fb[0], _AES.MODE_CBC, iv).decrypt(ct)
                                     pp_fb = SQLITE_HEADER + pt_fb + zero_res
                                     if looks_like_sqlite_page0(pp_fb):
@@ -370,8 +371,52 @@ def normalize_key_payload(obj: Any) -> dict[str, Any]:
     return out
 
 
-def load_key_material(keys_dir: Path) -> tuple[dict[str, dict[str, str]], str, str]:
-    """Load `all_keys.json` and `passphrase.json` from `keys_dir`.
+def _keys_file_lock(keys_dir: Path):
+    """Cross-process exclusive file lock for safe all_keys.json read-modify-write."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def _ctx():
+        keys_dir.mkdir(parents=True, exist_ok=True)
+        lock_path = keys_dir / ".keys.lock"
+        fh = open(lock_path, "a+b")
+        try:
+            try:
+                import fcntl  # type: ignore
+
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            except ImportError:
+                import msvcrt
+
+                fh.seek(0)
+                if fh.seek(0, os.SEEK_END) == 0:
+                    fh.write(b"0")
+                    fh.flush()
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+            yield
+        finally:
+            try:
+                import fcntl  # type: ignore
+
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except ImportError:
+                try:
+                    import msvcrt
+
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+            fh.close()
+
+    return _ctx()
+
+
+def load_key_material(
+    keys_dir: Path, *, wxid: str = ""
+) -> tuple[dict[str, dict[str, str]], str, str]:
+    """Load account-scoped `all_keys.json` and `passphrase.json` from `keys_dir`.
 
     Returns `(keys_dict, passphrase_hex, error_message)`.
     """
@@ -382,8 +427,23 @@ def load_key_material(keys_dir: Path) -> tuple[dict[str, dict[str, str]], str, s
     if ak_path.is_file():
         try:
             raw = json.loads(ak_path.read_text(encoding="utf-8"))
-            parsed = normalize_key_payload(raw)
-            keys = parsed["keys"]
+            if isinstance(raw, dict):
+                parsed = normalize_key_payload(raw)
+                keys = dict(parsed["keys"])
+                if not passphrase_hex and parsed["passphrase"]:
+                    passphrase_hex = parsed["passphrase"]
+                accts = raw.get("accounts")
+                if wxid and isinstance(accts, dict):
+                    acct_raw = accts.get(wxid)
+                    if isinstance(acct_raw, dict):
+                        acct_norm: dict[str, dict[str, str]] = {}
+                        for rel, val in acct_raw.items():
+                            ent = _normalize_entry(val)
+                            if ent:
+                                acct_norm[str(rel)] = ent
+                        if acct_norm:
+                            # Account-scoped keys take precedence over legacy flat entries
+                            keys = {**keys, **acct_norm}
         except (OSError, ValueError) as exc:
             log.warning("Failed to parse %s: %s", ak_path, exc)
 
@@ -417,48 +477,78 @@ def save_key_material(
     wechat_version: str = "",
     merge_keys: bool = True,
 ) -> dict[str, str]:
-    """Atomically persist `passphrase.json` and/or `all_keys.json` with 0600 permissions."""
+    """Atomically persist `passphrase.json` and/or account-scoped `all_keys.json` (0600, locked)."""
     written: dict[str, str] = {}
     keys_dir.mkdir(parents=True, exist_ok=True)
-    if passphrase_hex:
-        pw = passphrase_hex.strip().lower()
-        if not _RE_HEX64.match(pw):
-            raise ValueError("Invalid 64-hex passphrase")
-        doc = {
-            "passphrase": pw,
-            "wxid": wxid,
-            "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "source": source,
-            "wechat_version": wechat_version,
-        }
-        p = keys_dir / PASSPHRASE_FILE
-        atomic_write_json(p, doc, mode=0o600)
-        written[PASSPHRASE_FILE] = str(p)
+    with _keys_file_lock(keys_dir):
+        if passphrase_hex:
+            pw = passphrase_hex.strip().lower()
+            if not _RE_HEX64.match(pw):
+                raise ValueError("Invalid 64-hex passphrase")
+            doc = {
+                "passphrase": pw,
+                "wxid": wxid,
+                "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "source": source,
+                "wechat_version": wechat_version,
+            }
+            p = keys_dir / PASSPHRASE_FILE
+            atomic_write_json(p, doc, mode=0o600)
+            written[PASSPHRASE_FILE] = str(p)
 
-    if keys is not None:
-        p2 = keys_dir / ALL_KEYS_FILE
-        norm: dict[str, dict[str, str]] = {}
-        eff_db_dir = db_dir
-        if merge_keys and p2.is_file():
-            try:
-                old_obj = json.loads(p2.read_text("utf-8"))
-                if isinstance(old_obj, dict):
-                    if not eff_db_dir and isinstance(old_obj.get("db_dir"), str):
-                        eff_db_dir = old_obj["db_dir"]
-                    old_raw = old_obj.get("keys") if isinstance(old_obj.get("keys"), dict) else old_obj
-                    for rel, val in (old_raw or {}).items():
-                        ent = _normalize_entry(val)
-                        if ent:
-                            norm[str(rel)] = ent
-            except (OSError, json.JSONDecodeError):
-                pass
-        for rel, val in keys.items():
-            ent = _normalize_entry(val)
-            if ent:
-                norm[str(rel)] = ent
-        doc2 = {"db_dir": eff_db_dir, "keys": norm}
-        atomic_write_json(p2, doc2, mode=0o600)
-        written[ALL_KEYS_FILE] = str(p2)
+        if keys is not None:
+            p2 = keys_dir / ALL_KEYS_FILE
+            flat_norm: dict[str, dict[str, str]] = {}
+            accts_norm: dict[str, dict[str, dict[str, str]]] = {}
+            eff_db_dir = db_dir
+            if merge_keys and p2.is_file():
+                try:
+                    old_obj = json.loads(p2.read_text("utf-8"))
+                    if isinstance(old_obj, dict):
+                        if not eff_db_dir and isinstance(old_obj.get("db_dir"), str):
+                            eff_db_dir = old_obj["db_dir"]
+                        old_raw = old_obj.get("keys") if isinstance(old_obj.get("keys"), dict) else old_obj
+                        for rel, val in (old_raw or {}).items():
+                            if rel in ("accounts", "db_dir", "keys", "passphrase", "wxid", "captured_at", "source", "wechat_version", "meta"):
+                                continue
+                            ent = _normalize_entry(val)
+                            if ent:
+                                flat_norm[str(rel)] = ent
+                        old_accts = old_obj.get("accounts")
+                        if isinstance(old_accts, dict):
+                            for ak, adict in old_accts.items():
+                                if isinstance(adict, dict):
+                                    bucket: dict[str, dict[str, str]] = {}
+                                    for rel, val in adict.items():
+                                        ent = _normalize_entry(val)
+                                        if ent:
+                                            bucket[str(rel)] = ent
+                                    if bucket:
+                                        accts_norm[str(ak)] = bucket
+                except (OSError, json.JSONDecodeError):
+                    pass
+
+            clean_new: dict[str, dict[str, str]] = {}
+            for rel, val in keys.items():
+                ent = _normalize_entry(val)
+                if ent:
+                    clean_new[str(rel)] = ent
+
+            if wxid:
+                target_bucket = dict(accts_norm.get(wxid, {})) if merge_keys else {}
+                target_bucket.update(clean_new)
+                accts_norm[wxid] = target_bucket
+                # Keep top-level `keys` synced only when there is a single account
+                if len(accts_norm) == 1:
+                    flat_norm.update(clean_new)
+            else:
+                flat_norm.update(clean_new)
+
+            doc2: dict[str, Any] = {"db_dir": eff_db_dir, "keys": flat_norm}
+            if accts_norm:
+                doc2["accounts"] = accts_norm
+            atomic_write_json(p2, doc2, mode=0o600)
+            written[ALL_KEYS_FILE] = str(p2)
 
     return written
 
@@ -471,13 +561,14 @@ def probe_db_dir(
     extras: list[dict[str, str] | str] | None = None,
     full: bool = False,
 ) -> dict[str, Any]:
-    """Run Decrypt Judge across all `.db` files under `db_dir`."""
+    """Run Decrypt Judge across all `.db` files under `db_dir`; returns ONLY verified keys."""
     root = Path(db_dir)
     if not root.is_dir():
         raise ValueError(f"db_storage directory not found: {root}")
-    keys_out: dict[str, dict[str, str]] = {
+    candidate_keys: dict[str, dict[str, str]] = {
         k: dict(v) for k, v in (keys or {}).items()
     }
+    verified_keys: dict[str, dict[str, str]] = {}
     extras_list: list[dict[str, str]] = []
     for item in (extras or []):
         if isinstance(item, str):
@@ -508,20 +599,23 @@ def probe_db_dir(
         matched = False
 
         if passphrase_hex and judge_db(db, passphrase_hex=passphrase_hex, full=full):
-            keys_out[rel] = {
+            verified_keys[rel] = {
                 "enc_key": derive_aes_key(passphrase_hex, salt).hex(),
                 "salt": salt_hex,
             }
             matched = True
-        elif rel in keys_out and judge_db(
-            db, enc_key_hex=keys_out[rel].get("enc_key", ""), full=full
+        elif rel in candidate_keys and judge_db(
+            db, enc_key_hex=candidate_keys[rel].get("enc_key", ""), full=full
         ):
-            keys_out[rel]["salt"] = salt_hex
+            verified_keys[rel] = {
+                "enc_key": str(candidate_keys[rel].get("enc_key", "")).lower(),
+                "salt": salt_hex,
+            }
             matched = True
         else:
             cands = list(extras_list)
             seen = {c.get("enc_key", "") for c in cands}
-            for ent in keys_out.values():
+            for ent in (*verified_keys.values(), *candidate_keys.values()):
                 ek = ent.get("enc_key", "")
                 if ek and ek not in seen:
                     seen.add(ek)
@@ -532,11 +626,11 @@ def probe_db_dir(
                 if ek:
                     tried = True
                     if judge_db(db, enc_key_hex=ek, full=full):
-                        keys_out[rel] = {"enc_key": ek, "salt": salt_hex}
+                        verified_keys[rel] = {"enc_key": ek, "salt": salt_hex}
                         matched = True
                         break
             if not matched:
-                if (rel in keys_out) or passphrase_hex or tried or extras_list:
+                if (rel in candidate_keys) or passphrase_hex or tried or extras_list:
                     failed.append(rel)
                 else:
                     skipped.append(rel)
@@ -544,7 +638,13 @@ def probe_db_dir(
         if matched:
             ok.append(rel)
 
-    return {"ok": ok, "failed": failed, "skipped": skipped, "keys": keys_out}
+    return {
+        "ok": ok,
+        "failed": failed,
+        "skipped": skipped,
+        "keys": verified_keys,
+        "verified_keys": verified_keys,
+    }
 
 
 def _repack_sqlite_with_reserve(plain_db: Path, reserve: int = RESERVE) -> bytes:

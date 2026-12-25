@@ -126,6 +126,12 @@ def create_app(
     @app.middleware("http")
     async def security_and_auth_middleware(req: Request, call_next):
         path = req.url.path
+        cip = client_ip(req, settings)
+
+        if not auth_mod.ip_in_any(cip, settings.allow_cidrs):
+            return JSONResponse(
+                {"detail": "当前网络不在允许范围内"}, status_code=403
+            )
 
         if path == "/healthz":
             ok, detail = vault_store.health_check()
@@ -144,12 +150,6 @@ def create_app(
                 )
 
         uninit = auth_mgr.uninitialized
-        cip = client_ip(req, settings)
-
-        if settings.allow_cidrs and not auth_mod.ip_in_any(cip, settings.allow_cidrs):
-            return JSONResponse(
-                {"detail": "当前网络不在允许范围内"}, status_code=403
-            )
 
         if uninit:
             if path in PUBLIC_PATHS:

@@ -8,6 +8,7 @@ LABEL org.opencontainers.image.title="WeChat Vault v2" \
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     TZ=Asia/Shanghai \
+    WV_HOST=0.0.0.0 \
     WV_DATA_DIR=/data
 
 ARG PIP_INDEX_URL=""

@@ -58,7 +58,7 @@ def _make_app_with_data(tmp_path: Path, *, trust_proxy: bool = False):
 def test_auth_csrf_xss_media_and_exports(tmp_path: Path) -> None:
     app, settings, store, aid, cid1 = _make_app_with_data(tmp_path)
 
-    with TestClient(app) as client:
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
         # 1. /healthz works unauthenticated
         hz = client.get("/healthz")
         assert hz.status_code == 200
@@ -175,7 +175,7 @@ def test_avatar_dual_lookup_gallery_and_filters(tmp_path: Path) -> None:
         store.recompute_conversation_stats(conn, c_grp)
 
     app = create_app(settings, store=store)
-    with TestClient(app, base_url="http://testserver") as client:
+    with TestClient(app, base_url="http://testserver", client=("127.0.0.1", 50000)) as client:
         client.post("/api/setup", json={"password": "strongpassword123"})
 
         # Avatar fallback by username even when display name differs
@@ -231,7 +231,7 @@ def test_security_fixes_xff_cidr_throttle_csv_and_upload_confinement(tmp_path: P
     store = VaultStore(settings.db_path)
     app = create_app(settings, store=store)
 
-    with TestClient(app, base_url="http://testserver") as client:
+    with TestClient(app, base_url="http://testserver", client=("127.0.0.1", 50000)) as client:
         client.post("/api/setup", json={"password": "strongpassword123"})
 
         # migrate-v1 confined to data_dir

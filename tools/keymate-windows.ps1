@@ -4,7 +4,8 @@ param(
     [string]$DbDir = "",
     [string]$Password = "",
     [switch]$IncludeMedia,
-    [switch]$KeysOnly
+    [switch]$KeysOnly,
+    [switch]$Https
 )
 
 $ErrorActionPreference = "Stop"
@@ -22,10 +23,21 @@ if (-not (Test-Path $PyExe)) {
 
 $CmdArgs = @("-m", "wechat_vault.cli", "keymate", "auto", "--nas", $NasHost, "--port", "$Port")
 if ($DbDir) { $CmdArgs += @("--db-dir", $DbDir) }
-if ($Password) { $env:WV_PASSWORD = $Password }
 if ($IncludeMedia) { $CmdArgs += "--include-media" }
 if ($KeysOnly) { $CmdArgs += "--no-push-data" }
+if ($Https) { $CmdArgs += "--https" }
 
-Write-Host "[WeChat Vault Keymate] Extracting verified keys from running WeChat..." -ForegroundColor Cyan
-& $PyExe @CmdArgs
-exit $LASTEXITCODE
+$HadOldPw = Test-Path Env:\WV_PASSWORD
+$OldPw = $env:WV_PASSWORD
+try {
+    if ($Password) { $env:WV_PASSWORD = $Password }
+    Write-Host "[WeChat Vault Keymate] Extracting verified keys from running WeChat..." -ForegroundColor Cyan
+    & $PyExe @CmdArgs
+    exit $LASTEXITCODE
+} finally {
+    if ($HadOldPw) {
+        $env:WV_PASSWORD = $OldPw
+    } else {
+        Remove-Item Env:\WV_PASSWORD -ErrorAction SilentlyContinue
+    }
+}

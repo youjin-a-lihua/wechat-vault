@@ -78,8 +78,8 @@ class VaultEngine:
         if self.settings.autosync_enabled:
             self._tasks.append(asyncio.create_task(self._wechat_watcher_loop()))
             self._tasks.append(asyncio.create_task(self._inbox_watcher_loop()))
-            if self.settings.backup_hour is not None:
-                self._tasks.append(asyncio.create_task(self._daily_backup_loop()))
+        if self.settings.backup_hour is not None:
+            self._tasks.append(asyncio.create_task(self._daily_backup_loop()))
         log.info(
             "VaultEngine started (autosync=%s, backup_hour=%s)",
             self.settings.autosync_enabled,
@@ -327,6 +327,9 @@ class VaultEngine:
 
     async def _wechat_watcher_loop(self) -> None:
         last_fp = self.store.get_sync_state("wechat_fp", "") or ""
+        last_err_fp = ""
+        backoff_sec = 0.0
+        next_retry_ts = 0.0
         while not self._stop_event.is_set():
             try:
                 await asyncio.sleep(self.settings.autosync_poll_sec)
@@ -334,6 +337,8 @@ class VaultEngine:
                     break
                 cur = await asyncio.to_thread(self._wechat_and_keys_fingerprint)
                 if not cur or cur == last_fp:
+                    continue
+                if cur == last_err_fp and time.monotonic() < next_retry_ts:
                     continue
                 if self.settings.autosync_stable_sec > 0:
                     await asyncio.sleep(self.settings.autosync_stable_sec)
@@ -354,7 +359,18 @@ class VaultEngine:
                     res = json.loads(row["result_json"] or "{}")
                     if not res.get("sync", {}).get("error"):
                         last_fp = cur
+                        last_err_fp = ""
+                        backoff_sec = 0.0
+                        next_retry_ts = 0.0
                         self.store.set_sync_state("wechat_fp", last_fp)
+                    else:
+                        last_err_fp = cur
+                        backoff_sec = 60.0 if backoff_sec <= 0 else min(300.0, backoff_sec * 2)
+                        next_retry_ts = time.monotonic() + backoff_sec
+                else:
+                    last_err_fp = cur
+                    backoff_sec = 60.0 if backoff_sec <= 0 else min(300.0, backoff_sec * 2)
+                    next_retry_ts = time.monotonic() + backoff_sec
             except asyncio.CancelledError:
                 break
             except Exception as exc:
@@ -384,7 +400,14 @@ class VaultEngine:
                 if self._stop_event.is_set():
                     break
                 cur = await asyncio.to_thread(self._inbox_fingerprint)
-                if not cur or cur == last_fp or self._job_lock.locked():
+                if not cur or cur == last_fp:
+                    continue
+                if self.settings.autosync_stable_sec > 0:
+                    await asyncio.sleep(self.settings.autosync_stable_sec)
+                    cur2 = await asyncio.to_thread(self._inbox_fingerprint)
+                    if cur2 != cur:
+                        continue
+                if self._job_lock.locked():
                     continue
                 jid = await self.submit_job("import", self.run_import_blocking)
                 await self.wait_job(jid)
@@ -412,10 +435,16 @@ class VaultEngine:
                     continue
                 now = dt.datetime.now(self.settings.tz())
                 day_str = now.strftime("%Y-%m-%d")
-                if now.hour == int(target_hour) and last_day != day_str and not self._job_lock.locked():
-                    await self.submit_job("backup", self.run_backup_blocking)
-                    last_day = day_str
-                    self.store.set_sync_state("last_backup_day", last_day)
+                if now.hour >= int(target_hour) and last_day != day_str and not self._job_lock.locked():
+                    jid = await self.submit_job("backup", self.run_backup_blocking)
+                    await self.wait_job(jid)
+                    if self._stop_event.is_set():
+                        break
+                    with self.store.read_conn() as conn:
+                        row = conn.execute("SELECT status FROM jobs WHERE id=?", (jid,)).fetchone()
+                    if row and row["status"] == "done":
+                        last_day = day_str
+                        self.store.set_sync_state("last_backup_day", last_day)
             except asyncio.CancelledError:
                 break
             except Exception as exc:

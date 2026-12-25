@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import http.client
 import http.cookiejar
 import ipaddress
 import json
@@ -31,7 +32,31 @@ _ALLOWED_NETS = (
     ipaddress.ip_network("172.16.0.0/12"),
     ipaddress.ip_network("192.168.0.0/16"),
     ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
 )
+
+
+def _format_host_port(host: str, port: int) -> str:
+    h = (host or "").strip()
+    if ":" in h and not h.startswith("["):
+        h = f"[{h}]"
+    return f"{h}:{port}"
+
+
+class _PrivateRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, expected_host: str) -> None:
+        super().__init__()
+        self._expected_host = (expected_host or "").strip().strip("[]").lower()
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        abs_url = urllib.parse.urljoin(req.full_url, newurl)
+        parsed = urllib.parse.urlparse(abs_url)
+        nhost = (parsed.hostname or "").strip().strip("[]").lower()
+        if nhost != self._expected_host or not is_private_host(nhost):
+            raise urllib.error.URLError("Blocked redirect to different or non-private host")
+        return super().redirect_request(req, fp, code, msg, headers, abs_url)
 
 
 def is_private_host(host: str) -> bool:
@@ -174,13 +199,21 @@ def _build_authenticated_opener(
     port: int,
     *,
     password: str = "",
+    use_https: bool = False,
     timeout: int = 30,
-) -> tuple[str, urllib.request.OpenerDirector]:
+) -> tuple[str, urllib.request.OpenerDirector, http.cookiejar.CookieJar]:
     ensure_private_host(nas_host)
-    base = f"http://{nas_host}:{port}"
+    scheme = "https" if use_https else "http"
+    if not use_https:
+        print(
+            "[keymate] Warning: using plaintext HTTP on LAN; pass --https if your server has TLS.",
+            file=sys.stderr,
+        )
+    base = f"{scheme}://{_format_host_port(nas_host, port)}"
     cj = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(
         urllib.request.ProxyHandler({}),
+        _PrivateRedirectHandler(nas_host),
         urllib.request.HTTPCookieProcessor(cj),
     )
 
@@ -201,7 +234,7 @@ def _build_authenticated_opener(
         if not pw:
             pw = getpass.getpass("Vault access password: ")
         _req_json("/api/login", {"password": pw})
-    return base, opener
+    return base, opener, cj
 
 
 def _opener_json(
@@ -228,41 +261,67 @@ def _upload_multipart_file(
     *,
     fields: dict[str, str],
     file_path: Path,
-    timeout: int = 120,
+    cj: http.cookiejar.CookieJar | None = None,
+    timeout: int = 300,
 ) -> dict[str, Any]:
+    """Stream multipart/form-data upload in 1 MiB chunks without loading whole file into RAM."""
+    parsed = urllib.parse.urlparse(url)
     boundary = f"----wvkeymate{uuid.uuid4().hex}"
-    chunks: list[bytes] = []
+    head_parts: list[bytes] = []
     for k, v in fields.items():
-        chunks.append(
+        head_parts.append(
             (
                 f"--{boundary}\r\n"
                 f'Content-Disposition: form-data; name="{k}"\r\n\r\n'
                 f"{v}\r\n"
             ).encode("utf-8")
         )
-    fname = file_path.name.replace('"', "")
-    chunks.append(
+    fname = file_path.name.replace('"', "").replace("\r", "").replace("\n", "")
+    head_parts.append(
         (
             f"--{boundary}\r\n"
             f'Content-Disposition: form-data; name="file"; filename="{fname}"\r\n'
             f"Content-Type: application/octet-stream\r\n\r\n"
         ).encode("utf-8")
     )
-    chunks.append(file_path.read_bytes())
-    chunks.append(f"\r\n--{boundary}--\r\n".encode("utf-8"))
-    body = b"".join(chunks)
+    preamble = b"".join(head_parts)
+    trailer = f"\r\n--{boundary}--\r\n".encode("utf-8")
+    fsize = file_path.stat().st_size
+    total_len = len(preamble) + fsize + len(trailer)
 
-    req = urllib.request.Request(
-        url,
-        data=body,
-        method="POST",
-        headers={
-            "Content-Type": f"multipart/form-data; boundary={boundary}",
-            "Content-Length": str(len(body)),
-        },
-    )
-    with opener.open(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    host = (parsed.hostname or "").strip()
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    path_q = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+
+    cookie_hdr = ""
+    if cj is not None:
+        pairs = [f"{c.name}={c.value}" for c in cj]
+        cookie_hdr = "; ".join(pairs)
+
+    conn_cls = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    conn = conn_cls(host, port, timeout=timeout)
+    try:
+        conn.putrequest("POST", path_q)
+        conn.putheader("Content-Type", f"multipart/form-data; boundary={boundary}")
+        conn.putheader("Content-Length", str(total_len))
+        if cookie_hdr:
+            conn.putheader("Cookie", cookie_hdr)
+        conn.endheaders()
+        conn.send(preamble)
+        with open(file_path, "rb") as fh:
+            while True:
+                chunk = fh.read(1024 * 1024)
+                if not chunk:
+                    break
+                conn.send(chunk)
+        conn.send(trailer)
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", "replace")
+        if resp.status >= 400:
+            raise urllib.error.HTTPError(url, resp.status, resp.reason, resp.headers, None)
+        return json.loads(raw) if raw else {}
+    finally:
+        conn.close()
 
 
 def push_keys_http(
@@ -271,12 +330,13 @@ def push_keys_http(
     payload: dict[str, Any],
     *,
     password: str = "",
+    use_https: bool = False,
     trigger_sync: bool = True,
     timeout: int = 30,
 ) -> dict[str, Any]:
     """Push normalized key material directly to Vault `/api/keys/upload` bypassing system proxies."""
-    base, opener = _build_authenticated_opener(
-        nas_host, port, password=password, timeout=timeout
+    base, opener, _cj = _build_authenticated_opener(
+        nas_host, port, password=password, use_https=use_https, timeout=timeout
     )
     up_res = _opener_json(opener, f"{base}/api/keys/upload", payload, timeout=timeout)
     sync_res = None
@@ -296,13 +356,14 @@ def push_sync_files_http(
     wxid: str = "",
     include_media: bool = False,
     password: str = "",
+    use_https: bool = False,
     timeout: int = 120,
 ) -> dict[str, Any]:
-    """Incrementally push local `db_storage/**/*.db` (and optionally `msg/**`) to Vault HTTP API."""
+    """Incrementally stream local `db_storage/**/*.db*` (and optionally `msg/**`) to Vault API."""
     root = Path(acct_dir).expanduser().resolve()
     wx_name = wxid or root.name
-    base, opener = _build_authenticated_opener(
-        nas_host, port, password=password, timeout=timeout
+    base, opener, cj = _build_authenticated_opener(
+        nas_host, port, password=password, use_https=use_https, timeout=timeout
     )
     manifest_url = f"{base}/api/sync/remote-manifest?wxid={urllib.parse.quote(wx_name)}"
     remote = _opener_json(opener, manifest_url, timeout=timeout).get("files", {})
@@ -310,8 +371,8 @@ def push_sync_files_http(
     local_files: list[tuple[str, Path, int, int]] = []
     db_dir = root / "db_storage"
     if db_dir.is_dir():
-        for p in sorted(db_dir.rglob("*.db")):
-            if not p.is_file():
+        for p in sorted(db_dir.rglob("*")):
+            if not p.is_file() or not p.name.lower().endswith((".db", ".db-wal", ".db-shm")):
                 continue
             st = p.stat()
             local_files.append(
@@ -342,6 +403,7 @@ def push_sync_files_http(
             f"{base}/api/sync/upload-file",
             fields={"wxid": wx_name, "rel_path": rel, "mtime": str(mtime)},
             file_path=path,
+            cj=cj,
             timeout=timeout,
         )
         uploaded += 1
@@ -406,20 +468,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_auto.add_argument("--no-push-data", action="store_true", help="Only push keys, do not upload .db files")
     p_auto.add_argument("--include-media", action="store_true", help="Also upload local msg/ media files")
     p_auto.add_argument("--no-sync", action="store_true", help="Do not trigger remote sync after upload")
+    p_auto.add_argument("--https", action="store_true", help="Use HTTPS with certificate verification")
 
     p_ver = sub.add_parser("verify", help="Run Decrypt Judge locally")
     p_ver.add_argument("input", help="64-hex passphrase, 96-hex key, or JSON file")
     p_ver.add_argument("--db-dir", required=True, help="Path to db_storage")
     p_ver.add_argument("--out", default="keymate_out", help="Output dir for normalized JSON")
 
-    p_push = sub.add_parser("push", help="Push keys to NAS over private LAN HTTP (no SMB)")
+    p_push = sub.add_parser("push", help="Push keys to NAS over private LAN HTTP/HTTPS (no SMB)")
     p_push.add_argument("input", help="64-hex passphrase, 96-hex key, or JSON file")
     p_push.add_argument("--nas", required=True, help="Private LAN IP/host of NAS")
     p_push.add_argument("--port", type=int, default=8790)
     p_push.add_argument("--password", default="")
     p_push.add_argument("--no-sync", action="store_true")
+    p_push.add_argument("--https", action="store_true", help="Use HTTPS with certificate verification")
 
-    p_run = sub.add_parser("run", help="Verify locally and push to NAS over HTTP")
+    p_run = sub.add_parser("run", help="Verify locally and push to NAS over HTTP/HTTPS")
     p_run.add_argument("input", help="64-hex passphrase, 96-hex key, or JSON file")
     p_run.add_argument("--db-dir", required=True)
     p_run.add_argument("--nas", required=True)
@@ -427,6 +491,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--out", default="keymate_out")
     p_run.add_argument("--password", default="")
     p_run.add_argument("--no-sync", action="store_true")
+    p_run.add_argument("--https", action="store_true", help="Use HTTPS with certificate verification")
 
     return ap
 
@@ -498,6 +563,7 @@ def main(argv: list[str] | None = None) -> int:
                     wxid=res["wxid"],
                     include_media=args.include_media,
                     password=args.password,
+                    use_https=args.https,
                 )
 
             payload: dict[str, Any] = {
@@ -510,6 +576,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.port,
                 payload,
                 password=args.password,
+                use_https=args.https,
                 trigger_sync=not args.no_sync,
             )
             out_doc: dict[str, Any] = {
@@ -553,16 +620,19 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "push":
             bundle = _load_source(args.input)
-            payload = {"input": args.input}
+            payload: dict[str, Any] = {"source": "keymate"}
             if bundle["passphrase"]:
-                payload = {"passphrase": bundle["passphrase"], "source": "keymate"}
-            elif bundle["keys"]:
-                payload = {"keys": bundle["keys"], "source": "keymate"}
+                payload["passphrase"] = bundle["passphrase"]
+            if bundle["keys"]:
+                payload["keys"] = bundle["keys"]
+            if bundle["meta"]:
+                payload["meta"] = bundle["meta"]
             rep = push_keys_http(
                 args.nas,
                 args.port,
                 payload,
                 password=args.password,
+                use_https=args.https,
                 trigger_sync=not args.no_sync,
             )
             print(json.dumps(rep, ensure_ascii=False, indent=2))
@@ -583,11 +653,11 @@ def main(argv: list[str] | None = None) -> int:
             save_key_material(
                 Path(args.out),
                 passphrase_hex=bundle["passphrase"],
-                keys=res["keys"],
+                keys=res["verified_keys"],
                 db_dir=args.db_dir,
                 source="keymate",
             )
-            payload = {"source": "keymate", "keys": res["keys"]}
+            payload = {"source": "keymate", "keys": res["verified_keys"]}
             if bundle["passphrase"]:
                 payload["passphrase"] = bundle["passphrase"]
             rep = push_keys_http(
@@ -595,6 +665,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.port,
                 payload,
                 password=args.password,
+                use_https=args.https,
                 trigger_sync=not args.no_sync,
             )
             print(

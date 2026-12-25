@@ -61,19 +61,22 @@ _STRIP_PREFIXES = (
 )
 
 
-def _norm_dedup_sig(row: sqlite3.Row, is_group: bool = False) -> tuple[Any, ...]:
+def _norm_dedup_sig(row: sqlite3.Row, is_group: bool = False) -> tuple[Any, ...] | None:
     ts = int(row["ts"] or 0)
     tp = (row["type"] or "text").strip().lower()
     is_self = int(bool(row["is_self"]))
     content = (row["content"] or "").strip()
     snd_key = (
-        (row["sender"] or row["sender_username"] or "").strip().lower()
+        ((row["sender_username"] or "").strip().lower() or (row["sender"] or "").strip().lower())
         if (is_group and not is_self)
         else ""
     )
 
     if tp in _MEDIA_BUCKETS:
-        return (ts, _MEDIA_BUCKETS[tp], is_self, snd_key, "")
+        mkey = (row["media_full_path"] or row["media_path"] or "").strip()
+        if not mkey:
+            return None
+        return (ts, _MEDIA_BUCKETS[tp], is_self, snd_key, mkey)
 
     if tp in _TXT_BUCKETS:
         s = content
@@ -81,11 +84,13 @@ def _norm_dedup_sig(row: sqlite3.Row, is_group: bool = False) -> tuple[Any, ...]
             if s.startswith(p):
                 s = s[len(p) :]
                 break
-        s = re.sub(r"\s+", " ", s).strip()[:80]
-        return (ts, "txt", is_self, snd_key, s)
+        s = re.sub(r"\s+", " ", s).strip()
+        digest = hashlib.sha256(s.encode("utf-8")).hexdigest()
+        return (ts, "txt", is_self, snd_key, digest)
 
-    s = re.sub(r"\s+", " ", content).strip()[:80]
-    return (ts, tp, is_self, snd_key, s)
+    s = re.sub(r"\s+", " ", content).strip()
+    digest = hashlib.sha256(s.encode("utf-8")).hexdigest()
+    return (ts, tp, is_self, snd_key, digest)
 
 
 def _is_db_source(source: str) -> bool:
@@ -137,6 +142,7 @@ def merge_accounts(
     *,
     source_account_id: int | None = None,
     target_account_id: int | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     """Merge duplicate legacy unlinked account (`wxid=''`) into real `wxid` account and deduplicate messages."""
     t0 = time.time()
@@ -167,7 +173,8 @@ def merge_accounts(
             return {"merged": False, "reason": "source_account_id == target_account_id"}
 
         conn.execute("PRAGMA synchronous=NORMAL")
-        drop_fts_triggers(conn)
+        if not dry_run:
+            drop_fts_triggers(conn)
 
         convs_reassigned = 0
         convs_merged = 0
@@ -254,6 +261,8 @@ def merge_accounts(
                 db_buckets: dict[tuple[Any, ...], list[sqlite3.Row]] = defaultdict(list)
                 for r in rows:
                     sig = _norm_dedup_sig(r, is_group=is_grp_conv)
+                    if sig is None:
+                        continue
                     if _is_db_source(r["source"]):
                         db_buckets[sig].append(r)
                     else:
@@ -293,14 +302,19 @@ def merge_accounts(
 
             for cid in touched_cids:
                 VaultStore.recompute_conversation_stats(conn, cid)
+            if dry_run:
+                conn.rollback()
         finally:
-            create_fts_triggers(conn)
-            rebuild_fts_filtered(conn)
-            rebuilt_fts = True
+            if not dry_run:
+                create_fts_triggers(conn)
+                rebuild_fts_filtered(conn)
+                rebuilt_fts = True
 
-    store.invalidate_caches()
+    if not dry_run:
+        store.invalidate_caches()
     return {
-        "merged": True,
+        "merged": not dry_run,
+        "dry_run": dry_run,
         "source_account_id": src_id,
         "target_account_id": dst_id,
         "convs_reassigned": convs_reassigned,
